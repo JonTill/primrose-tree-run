@@ -26,6 +26,14 @@
       if (w === "pc") { const v = m.querySelector("#pc").value.trim(); if (!v) { st.textContent = "Enter a postcode"; return; } st.textContent = "Looking up…";
         let p = null; try { p = await pcLookup(v); } catch (_) { } if (!p) { st.textContent = "Postcode not found. Check it, or use your location."; return; } m.remove(); return res(p); } }); }); }
 
+  // the team's preferred drop-off: runs start there and come back there -> id | "" (none) | undefined (cancelled)
+  function homePick() { return new Promise(res => { const cur = data.team.homeDrop && data.team.homeDrop.id;
+    const m = modal(`<h2>Your team's drop-off</h2><div class="sub">Your runs will start from here, collect the nearest trees first, and come back here to unload.</div>
+   ${(data.dropPoints || []).map(p => `<button class="btn ${p.id === cur ? "" : "ghost"}" data-hd="${esc(p.id)}" style="text-align:left"><b>${esc(p.name)}</b><br><span style="font-weight:400;font-size:.9rem">${esc(p.address || "")}${p.postcode ? ", " + esc(p.postcode) : ""}</span></button>`).join("")}
+   <button class="btn ${cur ? "ghost" : ""}" data-hd="">No preference: ask where we're starting each time</button><button class="btn ghost" data-hd="x">Cancel</button>`);
+    m.addEventListener("click", e => { const b = e.target.closest("[data-hd]"); if (!b) return; m.remove(); res(b.dataset.hd === "x" ? undefined : b.dataset.hd); }); }); }
+  const homeLine = () => { const h = data.team.homeDrop; return `<div class="sub">${h ? `Your drop-off: <b>${esc(h.name)}</b>. Runs start and finish there.` : "No drop-off chosen: you'll be asked where you're starting."} <button class="btn ghost" data-homedrop style="width:auto;min-height:0;padding:6px 12px;margin-top:6px">${h ? "Change" : "Choose a drop-off"}</button></div>`; };
+
   function getPos(timeout) { return new Promise(res => { if (!navigator.geolocation) return res(null);
     let done = false; const fin = v => { if (!done) { done = true; res(v); } }; setTimeout(() => fin(null), (timeout || 10000) + 4000);   // never hang if the permission prompt is ignored
     navigator.geolocation.getCurrentPosition(p => { geoOK = true; fin({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy }); }, () => fin(null), { enableHighAccuracy: false, timeout: timeout || 10000, maximumAge: 60000 }); }); }
@@ -113,7 +121,7 @@
       m.innerHTML = `<div class="endp"><h2>Unloading at ${esc(dpOf(r, data.dropPoints).name)}</h2><div class="sub">Unload your ${r.collectedTrees || 0} tree${r.collectedTrees === 1 ? "" : "s"} where you're shown. Tap the button once the van is empty.</div><button class="btn blue" data-st="driver_unloaded">Unloaded</button></div><div class="bar">${call}</div>`; return; }
     if (ph === "choose") { $("#sub").textContent = `Run ${r.n} done`;
       m.innerHTML = `<div class="endp"><h2>Unloaded. Thank you!</h2><div class="sub">Run ${r.n}: ${r.collectedTrees || 0} tree${r.collectedTrees === 1 ? "" : "s"} collected. Ready for more?</div>
-      ${data.selfService ? startGate("Start another run") : `<div class="sub">Call the office if you'd like another run.</div>`}
+      ${data.selfService ? startGate("Start another run") + homeLine() : `<div class="sub">Call the office if you'd like another run.</div>`}
       <button class="btn blue" data-st="driver_done">We're done for the day</button></div>${statBlock()}<div class="bar">${call}</div>`; return; }
     if (ph === "done") { const p = data.report || {}; $("#sub").textContent = "";
       m.innerHTML = `<div class="thanks"><h2>Thank you, ${esc(t.name)}!</h2><div class="tl">Today your team collected</div><div class="bigno">${p.todayTrees || 0}</div><div class="tl">Christmas trees for Primrose Hospice</div>
@@ -124,7 +132,7 @@
       <button class="btn ghost" data-v="gohome">Home page</button>`; return; }
     // home
     $("#sub").textContent = t.large && EV.large ? "Your team can take large trees" : "Primrose Hospice TreeCycle " + evYear();
-    m.innerHTML = `<div class="home">${data.hours && data.hours.mode === "demo" ? `<div class="crewnote"><b>Practice mode.</b> ${data.hours.why === "demo" ? "Runs can start at any time." : "Team hours are being tested."}</div>` : ""}${progBlock()}${data.selfService ? startGate("Let's go get some trees!") : `<div class="empty">The office will send your runs. Keep this page for your summary.</div>`}
+    m.innerHTML = `<div class="home">${data.hours && data.hours.mode === "demo" ? `<div class="crewnote"><b>Practice mode.</b> ${data.hours.why === "demo" ? "Runs can start at any time." : "Team hours are being tested."}</div>` : ""}${progBlock()}${data.selfService ? startGate("Let's go get some trees!") + homeLine() : `<div class="empty">The office will send your runs. Keep this page for your summary.</div>`}
     <button class="btn ghost" data-v="summary">What we've done</button><button class="btn blue" data-logoff>We're done for the day</button>${statBlock()}<div class="sub">You'll get one collection at a time until your vehicle is full (it usually takes about ${t.target || 10} trees). Mark each one and the next appears. When the vehicle's full, tap <b>Van full</b>; if you have to come back early, tap <b>Head back, not full</b>.</div><div class="bar">${call}</div></div>`;
   }
 
@@ -139,8 +147,11 @@
     if (e.target.closest("[data-hrcheck]")) { await load(); return; }
     if (e.target.closest("[data-esreq]")) { busy = true; const res = await rpc("team_request_start", { p_token: teamToken }); busy = false;
       if (res && !res.error) toast(res.already_ok ? "You can start now" : "Request sent to the office"); await load(); return; }
+    if (e.target.closest("[data-homedrop]")) { const id = await homePick(); if (id === undefined) return;
+      busy = true; const res = await rpc("team_set_drop", { p_token: teamToken, p_id: id }); busy = false;
+      if (res && res.error) toast("Couldn't change it. Try again."); else if (res) toast(res.homeDrop ? `Drop-off: ${res.homeDrop.name}` : "No drop-off chosen"); await load(); return; }
     const st = e.target.closest("[data-start]");
-    if (st) { const p = await whereStart(); if (p === undefined) return; busy = true; st.disabled = true; st.textContent = "Finding your first collection…";
+    if (st) { const p = data.team.homeDrop ? null : await whereStart(); if (p === undefined) return; busy = true; st.disabled = true; st.textContent = "Finding your first collection…";
       const res = await rpc("team_start", { p_token: teamToken, p_lat: p?.lat ?? null, p_lon: p?.lon ?? null, p_acc: p?.acc ?? null }); busy = false;
       if (res && res.error) toast(res.error === "none_left" ? "There are no collections waiting. Thank you!" : res.error === "paused" ? "The office has paused your link." : res.error === "switched_off" ? "The office will send your runs." : res.error === "out_of_hours" ? "It's outside your agreed times. Ask the office to start early." : "Couldn't start a run. Call the office.");
       view = "home"; await load(); window.scrollTo(0, 0); return; }
