@@ -257,14 +257,20 @@ function emailBodies(s, kind) {
     body: `<p>Hello ${esc(first)},</p><p>Thank you for booking a Christmas tree collection with Primrose Hospice. Our volunteers called at ${at} but couldn't find your tree.</p>${pic}${url ? `<p><b>Is your tree out now, or do you no longer need it collecting?</b> Please let us know using this link ${by}, and we'll do the rest:${lnk}</p><p>If your tree is out, we'll call again before the end of ${sunL}. Please leave it somewhere our volunteers can see it from the road, for example at the front of the house or by the drive.</p><p>You can also reply to this email if you'd rather.</p>` : `<p>If your tree is now out and ready, please reply to this email to let us know. We'll arrange one more visit before the end of ${sunL}.</p><p>Please leave the tree somewhere our volunteers can see it from the road, for example at the front of the house or by the drive.</p>`}${footerSig()}` };
   return { subject: `Your Christmas tree collection [${ref}]`,
     body: `<p>Hello ${esc(first)},</p><p>Our volunteers called again at ${at} but still couldn't find your tree, so we're not able to collect it this year. We're sorry we missed you.</p>${url && hasPhoto(s) ? `<p>Our volunteers took a photo when they called. You can see it here:${lnk}</p>` : ""}${footerSig()}` }; }
+// Demo mode: every email (customers, teams, drivers) goes only to the signed-in office user, marked [DEMO]. null = can't send.
+function demoMail({ to, subject, body, text }) {
+  if (isLive()) return { to, subject, body, text };
+  if (!me || !/@/.test(me)) { toast("Demo mode: sign in with your email so the test email can go to you"); return null; }
+  const who = to.join(", ");
+  return { to: [me], subject: `[DEMO - would go to ${who}] ${subject}`,
+    body: body ? `<p style="background:#fff3c4;padding:8px"><b>Demo mode:</b> this would have gone to ${esc(who)}.</p>${body}` : body,
+    text: text ? `[Demo mode: this would have gone to ${who}]\n\n${text}` : text }; }
 // customer email: in Demo mode it goes to the signed-in office user, marked [DEMO]
 async function sendCustomerEmail(s, kind) {
   if (!s.email) { toast(`No email address for ${s.name}`); return false; }
   if (!await ensurePhotoKey(s, kind)) { toast("Couldn't set up the customer link. Try again."); return false; }
-  let { subject, body } = emailBodies(s, kind), to = [s.email];
-  if (!isLive()) { if (!me || !/@/.test(me)) { toast("Demo mode: sign in with your email so the test email can go to you"); return false; }
-    to = [me]; subject = `[DEMO - would go to ${s.email}] ${subject}`; body = `<p style="background:#fff3c4;padding:8px"><b>Demo mode:</b> this would have gone to ${esc(s.email)}.</p>${body}`; }
-  return await deliver({ to, subject, body }); }
+  const m = demoMail({ to: [s.email], ...emailBodies(s, kind) }); if (!m) return false;
+  return await deliver(m); }
 function runEmail(r) {
   const t = teams.get(r.teamId) || {}, list = runStops(r), link = driverLink(r), off = officeNo();
   const lines = [`Hello ${t.contact || r.team},`, "", `Here is your run for the Primrose Hospice Christmas tree collection: Run ${r.n}, ${list.length} stops, ${r.trees} trees.`, "", "Open your run on your phone (keep this link handy):", link, "", `The app gives you each stop in order and, when you've finished, tells you where to unload.`, ...(off ? ["", `Any problems, call the office on ${off}.`] : []), "", "Thank you for helping Primrose Hospice."];
@@ -273,8 +279,8 @@ async function emailRun(r) {
   const t = teams.get(r.teamId) || {};
   if (!t.email) { toast(`No email address for ${r.team}`); return false; }
   if (!driverLink(r)) { toast("This run has no driver link"); return false; }
-  const em = runEmail(r);
-  if (!await deliver({ to: [t.email], subject: em.subject, body: MAILTO ? "" : em.body, text: em.text })) return false;
+  const em = runEmail(r), m = demoMail({ to: [t.email], subject: em.subject, body: MAILTO ? "" : em.body, text: em.text }); if (!m) return false;
+  if (!await deliver(m)) return false;
   await patch("runs/" + r.id, { emailedAt: nowISO(), emailedTo: t.email }); if (MAILTO) toast(MAIL_TOAST); return true; }
 function teamLinkEmail(t) { const link = teamLink(t), off = officeNo();
   const lines = [`Hello ${t.contact || t.name},`, "", `Thank you for helping with Primrose Hospice TreeCycle ${EV_YEAR}. Here is your team's link for the collection days (${evRange(true)}):`, "", link, "",
@@ -286,7 +292,8 @@ async function emailTeamLink(t) {
   if (!t.email) { toast(`No email address for ${t.name}. Add one with Edit.`); return false; }
   if (!teamLink(t)) { const tok = signupToken(t); if (!await patch("teams/" + t.id, { teamToken: tok, teamTokenAt: nowISO() })) return false; t = { ...t, teamToken: tok }; }
   const em = teamLinkEmail(t), to = [t.email, ...(t.members || []).map(m => m.email).filter(Boolean)];
-  if (!await deliver({ to, subject: em.subject, body: MAILTO ? "" : em.body, text: em.text })) return false;
+  const m = demoMail({ to, subject: em.subject, body: MAILTO ? "" : em.body, text: em.text }); if (!m) return false;
+  if (!await deliver(m)) return false;
   await patch("teams/" + t.id, { linkEmailedAt: nowISO(), linkEmailedTo: t.email }); toast(MAILTO ? MAIL_TOAST : `Link emailed to ${t.name}`); return true; }
 
 /* ===== 9 Teams Status (runs) and office runs ===== */
@@ -309,10 +316,14 @@ function runPhase(r) {
   if (r.arrivedAt) return "unl";
   if (r.returningAt) return "ret";
   return "done"; }
+// trees on a run: team-link runs count as they go; office runs show collected (of planned while out)
+function treesTxt(r, list) { if (r.mode === "live") return `${r.trees} trees`;
+  const got = list.filter(s => s.status === "Collected" && s.run === r.id).reduce((a, s) => a + (+s.trees || 1), 0);
+  return r.state === "out" ? `${got} of ${r.trees} trees collected` : `${got} trees collected`; }
 function runRow(r) {
   const list = runStops(r), done = list.filter(s => s.status === "Collected" || s.status === "Missed" || s.status === "Closed").length;
   const st = `<span style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">${r.state === "out" ? `<span class="chip out">Out · ${done}/${list.length}</span>` : `<span class="chip done">Complete</span>`}${phaseChip(r)}</span>`;
-  return `<button class="runrow" data-run="${esc(r.id)}"><span class="no"><small>Run No</small>${r.n}</span><span class="meta"><b>${esc(r.team)}</b><br><span class="det">${esc(whoRun(r))}</span><br><span class="det">${esc(areaOf(list))} · ${list.length} stops · ${r.trees} trees · sent ${tm(r.sentAt)}</span></span>${st}</button>`; }
+  return `<button class="runrow" data-run="${esc(r.id)}"><span class="no"><small>Run No</small>${r.n}</span><span class="meta"><b>${esc(r.team)}</b><br><span class="det">${esc(whoRun(r))}</span><br><span class="det">${esc(areaOf(list))} · ${list.length} stops · ${treesTxt(r, list)} · sent ${tm(r.sentAt)}</span></span>${st}</button>`; }
 function renderRuns(main) {
   if (view.run && runs.has(view.run)) return renderRun(main, runs.get(view.run));
   const sub = ["live", "ret", "unl", "done", "off"].includes(view.sub) ? view.sub : "live";
@@ -331,7 +342,7 @@ function renderRun(main, r) {
   main.innerHTML = `<div class="row" style="justify-content:space-between"><button class="btn ghost" data-backlist>‹ Teams Status</button><span>${r.state === "out" ? '<span class="chip out">On the road</span>' : `<span class="chip done">Complete ${tm(r.backAt)}</span>`} ${phaseChip(r)}</span></div>
   <h2 style="margin-top:10px">Run ${r.n} · ${esc(r.team)}</h2>
   <div style="font-weight:700">${esc(whoRun(r))}</div>
-  <div class="sub">${esc(areaOf(list))} · ${list.length} stops · ${r.trees} trees · sent ${tm(r.sentAt)}</div>
+  <div class="sub">${esc(areaOf(list))} · ${list.length} stops · ${treesTxt(r, list)} · sent ${tm(r.sentAt)}</div>
   <div class="row" style="margin-block:10px">${driverLink(r) ? `<button class="btn" data-copydl="${esc(r.id)}">Copy driver link</button><button class="btn ghost" data-emailrun="${esc(r.id)}">${r.emailedAt ? "Email link again" : "Email link to driver"}</button>` : ""}
    ${r.state === "out" && r.mode !== "live" ? `<button class="btn blue" data-return="${esc(r.id)}" ${dis}>Complete run: mark ${open} collected${missedHere ? `, ${missedHere} stay missed` : ""}</button>` : ""}</div>
   ${driverLink(r) ? `<div class="hint" style="margin-bottom:6px">Driver link: <a href="${esc(driverLink(r))}" target="_blank" rel="noopener">open the driver's view</a>. Tap <b>Copy driver link</b> and paste it into a text to the team. It's also in the email.</div>` : ""}
