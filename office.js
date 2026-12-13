@@ -296,6 +296,45 @@ async function emailTeamLink(t) {
   if (!await deliver(m)) return false;
   await patch("teams/" + t.id, { linkEmailedAt: nowISO(), linkEmailedTo: t.email }); toast(MAILTO ? MAIL_TOAST : `Link emailed to ${t.name}`); return true; }
 
+/* ===== 8b Backup run sheets (paper fallback) ===== */
+const backupTodo = () => [...stops.values()].filter(s => !s.status && s.lat != null && s.lon != null && !outArea(s));
+// pages of 10: each drop-off's addresses, nearest first, in tight clusters, each page in driving order from the drop-off
+function backupPages() {
+  const drops = dropList().filter(p => p.active !== false && p.lat != null && p.lon != null), dl = drops.length ? drops : [HQ_DROP];
+  const pts = backupTodo().map(s => ({ s, lat: +s.lat, lon: +s.lon })), by = new Map(dl.map(d => [d.id, []]));
+  for (const p of pts) { let best = dl[0], bd = Infinity; for (const d of dl) { const k = km(p, { lat: +d.lat, lon: +d.lon }); if (k < bd) { bd = k; best = d; } } by.get(best.id).push(p); }
+  const pages = [];
+  for (const d of dl) { const D0 = { lat: +d.lat, lon: +d.lon }; let rem = by.get(d.id);
+    while (rem.length) {
+      let seed = rem.reduce((a, b) => km(b, D0) < km(a, D0) ? b : a), pick = [seed], cen = { lat: seed.lat, lon: seed.lon }; rem = rem.filter(x => x !== seed);
+      while (pick.length < 10 && rem.length) { const nx = rem.reduce((a, b) => km(b, cen) < km(a, cen) ? b : a); pick.push(nx); rem = rem.filter(x => x !== nx);
+        cen = { lat: pick.reduce((a, x) => a + x.lat, 0) / pick.length, lon: pick.reduce((a, x) => a + x.lon, 0) / pick.length }; }
+      const ord = []; let cur = D0; while (pick.length) { const nx = pick.reduce((a, b) => km(b, cur) < km(a, cur) ? b : a); ord.push(nx.s); pick = pick.filter(x => x !== nx); cur = nx; }
+      pages.push({ drop: d, stops: ord }); } }
+  return pages; }
+function loadQR() { return window.qrcode ? Promise.resolve(true) : new Promise(res => { const sc = document.createElement("script"); sc.src = "https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"; sc.onload = () => res(true); sc.onerror = () => res(false); document.head.appendChild(sc); }); }
+function qrSvg(text) { try { const q = window.qrcode(0, "M"); q.addData(text); q.make(); return q.createSvgTag({ cellSize: 2, margin: 0, scalable: true }); } catch (e) { return ""; } }
+async function backupSheets(w) {
+  const pages = backupPages(); if (!pages.length) { w.close(); toast("No addresses waiting"); return; }
+  const qrOK = await loadQR(), logo = await fetch(BASE_URL + "primrose.png").then(r => r.ok ? r.blob() : null).then(b => b && new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = () => res(""); f.readAsDataURL(b); })).catch(() => ""), off = officeNo(), made = new Date().toLocaleString("en-GB", { timeZone: "Europe/London", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const no = i => "B-" + String(i + 1).padStart(3, "0"), dAddr = d => [d.address, d.postcode].filter(Boolean).join(", ");
+  const sheet = (pg, i) => { const tr = pg.stops.reduce((a, s) => a + (+s.trees || 1), 0);
+    return `<section class="pg"><header><div>${logo ? `<img src="${logo}" alt="Primrose Hospice"> ` : ""}<b>Primrose Hospice TreeCycle ${EV_YEAR}</b> · Backup sheet <b>${no(i)}</b> · ${esc(areaOf(pg.stops))}</div><div>${pg.stops.length} collections · ${tr} trees · Unload at <b>${esc(pg.drop.name)}</b>, ${esc(dAddr(pg.drop))}</div></header>
+    <table class="sh"><thead><tr><th>#</th><th>Ref</th><th>Name / address</th><th>Phone</th><th>Trees</th><th>Where the tree is</th><th>Map</th><th>Collected</th><th>Not collected (why)</th></tr></thead><tbody>
+    ${pg.stops.map((s, k) => `<tr><td>${k + 1}</td><td>${esc(s.ref)}</td><td><b>${esc(s.name || "")}</b><br>${esc(s.address || "")}${s.postcode ? ", " + esc(s.postcode) : ""}</td><td>${esc(s.phone || "")}</td><td class="c"><b>${+s.trees || 1}</b></td><td>${esc(s.where || "")}</td><td class="qr">${qrOK ? qrSvg(`https://www.google.com/maps/search/?api=1&query=${(+s.lat).toFixed(6)},${(+s.lon).toFixed(6)}`) : ""}</td><td class="c"><span class="bx"></span> ____</td><td><span class="bx"></span></td></tr>`).join("")}
+    </tbody></table><footer>Team: ______________________ Date: __________ · Collected: tick and write the number of trees. Not collected: tick and write why (no tree out / can't find / too big / other).${off ? ` · Office: <b>${esc(off)}</b>` : ""} · Hand this sheet back to the office.</footer></section>`; };
+  const idx = `<section class="pg">${logo ? `<img src="${logo}" alt="Primrose Hospice" style="height:16mm">` : ""}<h1>Primrose Hospice TreeCycle ${EV_YEAR} · Backup run sheets</h1><p>Made ${esc(made)} · ${pages.length} sheets · ${pages.reduce((a, p) => a + p.stops.length, 0)} addresses still waiting. Only use these if the app isn't working. Give each team one sheet at a time and note which team has which sheet. When the app is back, the office marks each address from the returned sheets.</p>
+    <table><thead><tr><th>Sheet</th><th>Area</th><th>Collections</th><th>Trees</th><th>Unload at</th><th>Team</th></tr></thead><tbody>${pages.map((p, i) => `<tr><td><b>${no(i)}</b></td><td>${esc(areaOf(p.stops))}</td><td>${p.stops.length}</td><td>${p.stops.reduce((a, s) => a + (+s.trees || 1), 0)}</td><td>${esc(p.drop.name)}</td><td></td></tr>`).join("")}</tbody></table></section>`;
+  w.document.open(); w.document.write(`<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>TreeCycle backup run sheets ${esc(made)}</title><style>
+    @page { size: A4 landscape; margin: 9mm; } * { box-sizing: border-box; } body { font: 9.5pt/1.25 Arial, Helvetica, sans-serif; color: #111; margin: 0; }
+    .pg { page-break-after: always; break-after: page; } .pg:last-child { page-break-after: auto; } h1 { font-size: 15pt; color: #00905e; margin: 0 0 6px; }
+    header { border-bottom: 3px solid #f5c400; padding-bottom: 4px; margin-bottom: 4px; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    header b { color: #00573a; } header img { height: 7mm; vertical-align: middle; margin-right: 4px; } table { width: 100%; border-collapse: collapse; } th, td { border: 1px solid #999; padding: 3px 4px; vertical-align: top; text-align: left; }
+    th { background: #e8f4ee; font-size: 8.5pt; } td.c { text-align: center; } td.qr { width: 15mm; } td.qr svg { width: 13mm; height: 13mm; display: block; }
+    .bx { display: inline-block; width: 4mm; height: 4mm; border: 1.5px solid #111; vertical-align: middle; } footer { margin-top: 4px; font-size: 8.5pt; }
+    table.sh tbody tr { height: 15.5mm; page-break-inside: avoid; }</style></head><body>${idx}${pages.map(sheet).join("")}</body></html>`);
+  w.document.close(); const go = () => { try { w.focus(); w.print(); } catch (e) { } }; const im = [...w.document.images]; Promise.all(im.map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; }))).then(() => setTimeout(go, 300)); }
+
 /* ===== 9 Teams Status (runs) and office runs ===== */
 function render() {
   renderTally(); renderTabs();
@@ -722,7 +761,9 @@ function renderSettings(main) {
   <div class="card" style="margin-top:10px"><h2>Drop-off points</h2><div class="hint">When a team taps Van full or Returning to unload, they're sent to the nearest switched-on point. They can change it on their phone if it's shut or full. The main drop-off is used when a team's position isn't known.</div>
    <div class="list" style="margin-top:8px">${dropList().map(p => { const o = st[p.id] || { today: 0, all: 0 }, main1 = p.id === "hq" || p.id === mainDropId();
      return `<div class="miss"><div class="top"><b>${esc(p.name)}</b>${main1 ? '<span class="chip done">Main drop-off</span>' : p.active === false ? '<span class="chip grey">Switched off</span>' : '<span class="chip done">On</span>'}</div><div>${esc(p.address || "")}${p.postcode ? ", " + esc(p.postcode) : ""}</div>${p.hours || p.notes ? `<div class="hint">${esc([p.hours, p.notes].filter(Boolean).join(" · "))}</div>` : ""}<div class="hint">Trees unloaded: <b>${o.today}</b> today · <b>${o.all}</b> this collection</div><div class="steps"><button class="btn ghost" data-editdrop="${esc(p.id)}" ${dis}>Edit</button>${main1 ? "" : `<button class="btn ghost" data-maindrop="${esc(p.id)}" ${dis}>Make main</button><button class="btn ghost" data-togdrop="${esc(p.id)}" ${dis}>${p.active === false ? "Switch on" : "Switch off"}</button><button class="btn ghost" data-deldrop="${esc(p.id)}" ${dis} style="color:var(--bad);border-color:var(--bad)">Remove</button>`}</div></div>`; }).join("")}</div>
-   <div class="row" style="margin-top:8px"><button class="btn" data-adddrop ${dis}>Add a drop-off point</button></div></div>`; }
+   <div class="row" style="margin-top:8px"><button class="btn" data-adddrop ${dis}>Add a drop-off point</button></div></div>
+  <div class="card" style="margin-top:10px"><h2>Backup run sheets</h2><div class="hint">If the app stops working on a collection day, hand teams paper sheets instead. This makes a PDF of every address still waiting: 10 collections a page, in driving order, grouped by drop-off. <b>Save a fresh copy the evening before each collection day</b> (if the system is down you can't make one). Choose <b>Save as PDF</b> in the print window.</div>
+   <div class="row" style="margin-top:8px;align-items:center"><button class="btn" data-backup="1">Make backup sheets (PDF)</button><span class="hint">${(() => { const n = backupTodo().length; return `${n} address${n === 1 ? "" : "es"} waiting · about ${Math.ceil(n / 10)} pages`; })()}</span></div></div>`; }
 
 // ---- Settings › Planning figures ----
 const PLAN_ROWS = [
@@ -830,6 +871,7 @@ async function emailMany(b, list, kind, field) {
   toast(`${n} email${n === 1 ? "" : "s"} ${MAILTO ? "done" : "sent"}${n < list.length ? ` · ${list.length - n} still to email` : ""}`); render(); }
 
 const ACT = {
+  async backup() { const w = window.open("", "_blank"); if (!w) { toast("Allow pop-ups for this page, then try again"); return; } w.document.write("<p style='font:14px Arial'>Making backup sheets…</p>"); await backupSheets(w); },
   // ---- office runs ----
   async build() { const teamId = $("#team-sel")?.value || preview?.teamId, t = teams.get(teamId); if (!t) { toast("Choose a team first"); return; }
     const cap = Math.max(1, Math.min(60, parseInt($("#cap")?.value, 10) || t.capacity));
