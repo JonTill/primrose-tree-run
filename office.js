@@ -26,6 +26,8 @@ const LG = () => !!(settings && settings.largeOn === true);   // large-tree matc
 const planPct = () => { const v = parseInt(settings && settings.planPct, 10); return v >= 50 && v <= 120 ? v : 80; };
 const MAX_TEAMS = () => Math.max(1, parseInt(settings.maxTeams, 10) || 15);
 const officeNo = () => String(settings.officePhone || "").trim();
+const GUARD = () => ({ on: settings.guardOn !== false, job: Number.isFinite(+settings.guardJobMins) && settings.guardJobMins !== "" && settings.guardJobMins != null ? +settings.guardJobMins : 1,
+  run: Number.isFinite(+settings.guardRunMins) && settings.guardRunMins !== "" && settings.guardRunMins != null ? +settings.guardRunMins : 15 });
 
 /* ===== 2 helpers ===== */
 const $ = s => document.querySelector(s);
@@ -84,6 +86,7 @@ const tooBig = s => s.status === "" && s.skipReason === "Tree too big" && !!s.sk
 const refundDue = s => s.customerReply === "refund" && !s.refundDoneAt;
 const addrNew = s => !!s.addrChangedAt && !s.addrAckAt;
 const startReqs = () => [...teams.values()].filter(t => t.startRequest && t.startRequest.status === "pending");
+const fastRuns = () => [...runs.values()].filter(r => r.tooFast && !r.tooFastReviewedAt).sort((a, b) => a.n - b.n);
 const newSignups = () => [...signups.values()].filter(s => s.status === "new").sort((a, b) => String(a.submittedAt).localeCompare(String(b.submittedAt)));
 function treeTally() { const t = { collected: 0, outstanding: 0, onRoad: 0, missed: 0, closed: 0, total: 0 };
   for (const s of stops.values()) { t.total += s.trees;
@@ -101,7 +104,7 @@ function renderTally() {
     <div class="tile o"><span>Outstanding</span><b>${t.outstanding - t.onRoad}</b><small>${t.outAreaN ? `<span class="oa">+${t.outAreaN} out of area</span>` : "waiting for a run"}</small></div>
     <div class="tile m"><span>Missed</span><b>${t.missed}</b><small>${t.closed ? `${t.closed} closed after 2nd try` : "waiting on customer"}</small></div></div>
     <div class="pbar" aria-hidden="true"><i style="width:${w(t.collected)}%;background:var(--ok)"></i><i style="width:${w(t.onRoad)}%;background:var(--yellow)"></i><i style="width:${w(t.missed + t.closed)}%;background:var(--bad)"></i></div>`; }
-function missCount() { let n = 0; for (const s of stops.values()) if (s.status === "Missed" || outArea(s) || tooBig(s) || refundDue(s) || addrNew(s)) n++; return n + startReqs().length; }
+function missCount() { let n = 0; for (const s of stops.values()) if (s.status === "Missed" || outArea(s) || tooBig(s) || refundDue(s) || addrNew(s)) n++; return n + startReqs().length + fastRuns().length; }
 function renderTabs() { const m = missCount(), ns = newSignups().length;
   $("#tabs").innerHTML = TABS.map(([k, l]) => `<button id="tab-${k}" data-tab="${k}" aria-pressed="${view.tab === k}">${l}${k === "misses" && m ? `<span class="n">${m}</span>` : ""}${k === "teams" && ns ? `<span class="n">${ns}</span>` : ""}</button>`).join(""); }
 
@@ -511,6 +514,9 @@ async function viewPhoto(ref, kind, pn = 0) { const s = stops.get(ref);
 const W_ = () => canWrite ? "" : "disabled";
 const refundBtn = s => s.customerReply === "refund" || s.refundDoneAt ? "" : `<button class="btn ghost rfb" data-refund="${s.ref}" ${W_()} title="Close this collection and add it to Refunds to do">Refund</button>`;
 const editBtn = s => `<button class="btn ghost" data-edit="${s.ref}" ${W_()}>Edit address</button>`;
+function fastSection() { const fr = fastRuns(); if (!fr.length) return "";
+  return `<h3 style="color:var(--bad)">Runs finished too fast (${fr.length})</h3><div class="hint" style="margin-bottom:8px">These runs collected trees in less than the minimum run time (Settings › Click-through checks), so the team has been paused. Check the run, call the team, then resume them or keep them paused.</div><div class="list" style="margin-bottom:14px">${fr.map(r => { const t = teams.get(r.teamId) || {};
+    return `<div class="miss" style="border-color:var(--bad)"><div class="top"><b>${esc(r.team)} · Run ${r.n}</b><span class="chip bad">${esc(String(r.tooFastTrees ?? ""))} tree${+r.tooFastTrees === 1 ? "" : "s"} in ${esc(String(r.tooFastMins ?? ""))} min</span></div><div class="hint">Sent ${tm(r.sentAt)} · back ${tm(r.backAt)} · ${esc(who(t) || "No contact")} · ${t.paused ? "Team paused" : "Team already resumed"}</div><div class="steps"><button class="btn ghost" data-run="${esc(r.id)}">Open run</button><button class="btn" data-fastok="${esc(r.id)}" ${W_()}>Checked: resume team</button><button class="btn ghost" data-fastkeep="${esc(r.id)}" ${W_()}>Keep paused</button></div></div>`; }).join("")}</div>`; }
 function startReqSection() { const rq = startReqs(); if (!rq.length) return "";
   return `<h3 style="color:var(--bad)">Early start requests (${rq.length})</h3><div class="hint" style="margin-bottom:8px">These teams want to start a run outside their agreed times. <b>Approve</b> lets them start one run now; <b>Decline</b> keeps them waiting for their time.</div><div class="list" style="margin-bottom:14px">${rq.map(t => `<div class="miss" style="border-color:var(--bad)"><div class="top"><b>${esc(t.name)}</b><span class="chip bad">Asked ${tm(t.startRequest.at)}</span></div><div class="hint">Agreed times: ${esc(slotText(t))} · ${esc(who(t) || "No contact")}</div><div class="steps"><button class="btn" data-esok="${esc(t.id)}" ${W_()}>Approve one run</button><button class="btn ghost" data-esno="${esc(t.id)}" ${W_()}>Decline</button></div></div>`).join("")}</div>`; }
 function refundsSection() { const rf = [...stops.values()].filter(refundDue); if (!rf.length) return "";
@@ -524,7 +530,7 @@ function renderMisses(main) {
   const sum = l => l.reduce((a, s) => a + (+s.paid || 0), 0), unk = l => l.filter(s => !money(s.paid)).length;
   const oa = all.filter(outArea), oaTo = oa.filter(s => !s.oaEmailAt && s.email), tb = all.filter(tooBig);
   const bigT = !LG() ? null : [...teams.values()].filter(t => t.large && !t.paused).map(t => t.name);
-  let h = startReqSection();
+  let h = fastSection() + startReqSection();
   h += `<h3 style="color:var(--bad)">Missed (${ms.length})</h3><div class="hint" style="margin-bottom:8px">First miss: email the customer. Each customer gets their own email with a link to tell us the tree is out (it goes straight back on the list) or not needed (it closes), plus the driver's photo if there is one. They can also reply to the email${MAILTO ? ": replies come to your inbox, so tap <b>Customer replied</b> on the card when one arrives" : ""}. ${MAILTO ? "The emails open one after another in your own email program: press Send, then <b>I've sent it</b> for the next. " : ""}One rebook only. A second miss gets a final email and the stop is closed.</div>
   <div class="row" style="margin-bottom:8px"><button class="btn bad" data-emailall ${W_() || (!toEmail.length ? "disabled" : "")}>Email ${toEmail.length} missed customer${toEmail.length === 1 ? "" : "s"}</button><button class="btn" data-rebookall ${canWrite && replied.length ? "" : "disabled"}>Rebook ${replied.length} replied</button></div>
   ${ms.length ? `<div class="list">${ms.map(missCard).join("")}</div>` : `<div class="empty">No missed trees.</div>`}`;
@@ -620,7 +626,7 @@ function signupCard(dis) { const ns = newSignups(), open = settings.signupOpen !
    ${ns.length ? `<div class="list">${ns.map(s => `<div class="miss"><div class="top"><b>${esc(s.name)} · ${s.capacity} trees per load</b><span class="chip warn">Sent ${esc(tm(s.submittedAt))}</span></div>
      <div class="hint">${esc(s.contact)} · ${esc(s.phone)} · ${esc(s.email)}<br>${esc(s.vehicle)}${s.large && LG() ? " · Can take large trees" : ""} · ${esc(slotText(s))}</div>
      <div class="steps"><button class="btn" data-sureview="${esc(s.id)}" ${dis}>Review</button></div></div>`).join("")}</div>` : `<div class="hint">No sign-ups waiting.</div>`}</div>`; }
-function teamLinkCell(t, dis) { const pause = `<button class="btn tsm ghost" data-pause="${esc(t.id)}" ${dis} ${t.paused ? 'style="background:var(--bad);border-color:var(--bad);color:#fff" title="Tap to resume jobs"' : ""}>${t.paused ? "Resume Jobs" : "Pause Jobs"}</button>`;
+function teamLinkCell(t, dis) { const pause = `<button class="btn tsm ghost" data-pause="${esc(t.id)}" ${dis} ${t.paused ? 'style="background:var(--bad);border-color:var(--bad);color:#fff" title="Tap to resume jobs"' : ""}>${t.paused ? "Resume Jobs" : "Pause Jobs"}</button>${t.paused && t.pausedReason ? `<span class="chip bad" title="Paused automatically: run too fast">Too fast · ${esc(t.pausedReason)}</span>` : ""}`;
   if (!t.teamToken) return `<div class="tbtns"><button class="btn ghost tsm" data-mklink="${esc(t.id)}" ${dis}>Create Link</button><button class="btn ghost tsm" data-tmail="${esc(t.id)}" ${dis} title="${t.email ? "Creates the link and emails it to " + esc(t.email) : "No email address for this team"}">Email Link</button>${pause}<button class="btn ghost tsm" disabled title="No link yet">Reset Link</button></div>`;
   return `<div class="tbtns"><button class="btn ghost tsm" data-cplink="${esc(t.id)}">Copy Link</button><button class="btn ghost tsm" data-tmail="${esc(t.id)}" ${dis} title="${t.linkEmailedAt ? "Emailed " + esc(tm(t.linkEmailedAt)) : (t.email ? "Email the link to " + esc(t.email) : "No email address for this team")}">${t.linkEmailedAt ? "Email Again" : "Email Link"}</button>${pause}<button class="btn ghost tsm" data-mklink="${esc(t.id)}" data-renew="1" ${dis}>Reset Link</button></div>`; }
 function renderTeams(main) {
@@ -745,6 +751,11 @@ function renderSettings(main) {
    <div class="hint" style="margin-bottom:8px">When a team starts a run, this much of their expected load is planned as one route. After that they're given the next nearest tree on the way back, one at a time, until they tap <b>Van full</b>. Planning less means fewer jobs put back on the list when a van fills early. Each team's expected load is learned from their earlier runs.</div>
    <div class="row"><div class="field" style="flex:0 1 220px"><label for="plan-pct">Plan ahead (% of expected load)</label><input id="plan-pct" type="number" min="50" max="120" step="5" value="${planPct()}"></div><button class="btn" data-saveplanpct ${dis}>Save</button></div>
    <label style="display:flex;gap:8px;align-items:flex-start;font-weight:600;margin-top:10px"><input type="checkbox" data-largeon ${LG() ? "checked" : ""} ${dis} style="margin-top:3px"><span>Use large-tree matching<br><span class="hint" style="font-weight:400">When on, trees marked large only go to teams that can take them, and large-tree labels and buttons show. When off, any team can be sent to any tree; large-tree details are still recorded, just hidden.</span></span></label></div>
+  <div class="card" style="margin-top:10px"><h2>Click-through checks</h2>
+   <div class="hint" style="margin-bottom:8px">Stops a team tapping through jobs without collecting them. A job marked too soon after the last one is refused ("slow down"). A run that collects trees faster than the minimum run time <b>pauses the team</b> and shows under Needs attention for the office to check. Always switched on when you go Live.</div>
+   <label style="display:flex;gap:8px;align-items:center;font-weight:600;margin-bottom:8px"><input type="checkbox" id="g-on" ${GUARD().on ? "checked" : ""} ${dis}> Checks on</label>
+   <div class="row"><div class="field" style="flex:0 1 220px"><label for="g-job">Minimum time between jobs (minutes)</label><input id="g-job" type="number" min="0" max="10" step="0.5" inputmode="decimal" value="${GUARD().job}" ${dis}></div>
+   <div class="field" style="flex:0 1 220px"><label for="g-run">Minimum time for a run (minutes)</label><input id="g-run" type="number" min="0" max="180" step="1" value="${GUARD().run}" ${dis}></div><button class="btn" data-saveguard ${dis}>Save</button></div></div>
   <div class="card" style="margin-top:10px"><h2>Team limit</h2>
    <div class="hint" style="margin-bottom:8px">Most teams allowed, counting approved teams and sign-ups waiting. When it's reached the sign-up page says you have all the teams you need. Teams so far: <b>${teams.size}${newSignups().length ? ` + ${newSignups().length} waiting` : ""} of ${MAX_TEAMS()}</b>.</div>
    <div class="row" style="align-items:flex-end"><div class="field" style="flex:0 1 140px"><label for="su-max">Team limit</label><input id="su-max" type="number" min="1" max="200" value="${MAX_TEAMS()}"></div><button class="btn" data-sumax ${dis}>Save</button></div></div>
@@ -954,11 +965,18 @@ const ACT = {
   async tlarge(b, d) { const t = teams.get(d.tlarge); if (t && await patch("teams/" + t.id, { large: !t.large })) toast(`${t.name}: ${t.large ? "no longer takes" : "now takes"} large trees`); },
   async tmail(b, d) { const t = teams.get(d.tmail); if (t) await emailTeamLink(t); },
   async cplink(b, d) { const t = teams.get(d.cplink); const ok = await copyText(teamLink(t)); if (ok) toast(`${t.name} link copied`); else if (ok === false) toast("Couldn't copy"); },
-  async pause(b, d) { const t = teams.get(d.pause); if (await patch("teams/" + t.id, { paused: !t.paused })) toast(t.paused ? `${t.name}: jobs resumed` : `${t.name}: jobs paused`); },
+  async pause(b, d) { const t = teams.get(d.pause); if (await patch("teams/" + t.id, t.paused ? { paused: false, pausedReason: null } : { paused: true, pausedBy: me || "", pausedReason: null })) toast(t.paused ? `${t.name}: jobs resumed` : `${t.name}: jobs paused`); },
   async esok(b, d) { return startAnswer(d.esok, true); },
   async esno(b, d) { return startAnswer(d.esno, false); },
   // ---- settings ----
   async sumax() { const v = parseInt($("#su-max").value, 10); if (!(v >= 1 && v <= 200)) { toast("Enter a team limit from 1 to 200"); return; } if (await patch("settings/main", { maxTeams: v })) toast(`Team limit set to ${v}`); },
+  async saveguard() { const on = $("#g-on").checked, job = Math.round(parseFloat($("#g-job").value) * 2) / 2, run = parseInt($("#g-run").value, 10);
+    if (!(job >= 0 && job <= 10) || !(run >= 0 && run <= 180)) { toast("Between jobs: 0 to 10 minutes. Run: 0 to 180 minutes."); return; }
+    if (await patch("settings/main", { guardOn: on, guardJobMins: job, guardRunMins: run })) toast(on ? `Checks on: ${job} min between jobs, ${run} min per run` : "Click-through checks off"); },
+  async fastok(b, d) { const r = runs.get(d.fastok); if (!r) return; const t = teams.get(r.teamId);
+    if (t && t.paused && await patch("teams/" + t.id, { paused: false, pausedReason: null })) toast(`${t.name}: jobs resumed`);
+    await patch("runs/" + r.id, { tooFastReviewedAt: nowISO(), tooFastReviewedBy: me || "" }); },
+  async fastkeep(b, d) { const r = runs.get(d.fastkeep); if (!r) return; if (await patch("runs/" + r.id, { tooFastReviewedAt: nowISO(), tooFastReviewedBy: me || "" })) toast("Kept paused: resume from the Teams tab when ready"); },
   async saveplanpct() { const v = parseInt($("#plan-pct").value, 10); if (!(v >= 50 && v <= 120)) { toast("Enter 50 to 120"); return; } if (await patch("settings/main", { planPct: v })) toast(`New runs will plan ${v}% of the expected load`); },
   async saveev() { const v = [...document.querySelectorAll("input[data-evday]:checked")].map(i => i.dataset.evday).sort();
     if (!v.length) { toast("Tick at least one day"); return; } if (v.length > 7) { toast("Pick up to 7 days"); return; }
@@ -995,7 +1013,7 @@ document.addEventListener("change", async e => {
   if (el.id === "team-sel") { preview = null; const t = teams.get(el.value); render(); const c = $("#cap"); if (c && t) c.value = t.capacity; return; }
   if (el.id === "ev-year") { view.evYear = el.value; render(); return; }
   if (el.matches("input[data-modetoggle]")) { const live = el.checked; if (modeLock()) { el.checked = !live; toast(modeLock()); return; }
-    const ok = live ? await typeBox("Go Live?", "Customer emails will go to real customers, and teams can only start runs in their agreed times. Only do this once the real address list is loaded. Type LIVE to confirm.", "LIVE", "Go Live")
+    const ok = live ? await typeBox("Go Live?", "Customer emails will go to real customers, and teams can only start runs in their agreed times, and click-through checks are switched on. Only do this once the real address list is loaded. Type LIVE to confirm.", "LIVE", "Go Live")
       : await typeBox("Switch back to Demo?", "Customer emails will stop going to customers and come to you instead, so real customers won't hear from us. Teams can start runs at any time (unless Allow out-of-hours starts is unticked). Runs already going carry on. Only do this if you're not running the real collection. Type DEMO to confirm.", "DEMO", "Switch to Demo");
     if (!ok || !await patch("settings/main", { mode: live ? "live" : "demo", modeChangedAt: nowISO(), modeChangedBy: me || "" })) { el.checked = !live; return; }
     toast(live ? "Live: hours are now enforced" : "Demo mode on"); render(); return; }

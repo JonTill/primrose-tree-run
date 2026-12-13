@@ -93,7 +93,7 @@
     if (data.error) return plain(`Primrose Hospice TreeCycle ${evYear()}`, "", `<div class="empty">This link isn't valid. Ask the office for your team's link.</div>`);
     const t = data.team, r = data.run, ph = (view === "gohome" && phase() === "done") ? "home" : phase(), call = callBtn(data.office);
     $("#title").textContent = t.name; document.title = t.name + " · TreeCycle " + evYear();
-    if (t.paused && ph !== "live") { $("#sub").textContent = ""; m.innerHTML = `<div class="empty">The office has paused your link. Please call them.</div><div class="bar">${call}</div>`; return; }
+    if (t.paused && ["home", "choose", "done"].includes(ph)) { $("#sub").textContent = ""; m.innerHTML = `<div class="empty">The office has paused your team, so you can't start another run. Please call the office.</div><div class="bar">${call}</div>`; return; }
     if (view === "summary" && ph !== "live") { const p = data.report || {};
       $("#sub").textContent = "What we've done";
       m.innerHTML = `${statBlock()}<div class="sub">So far: <b>${p.allTrees || 0} trees</b> on ${p.allRuns || 0} runs. Everyone together: <b>${p.eventTrees || 0} trees</b> collected for Primrose Hospice.</div><button class="btn ghost" data-v="home">Back</button>`; return; }

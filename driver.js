@@ -124,7 +124,7 @@
       if ("unloaded" in k) { if (await step(x, "Saving…", "driver_unloaded")) { await load(); window.scrollTo(0, 0); } return; }
       if ("nextrun" in k) { const res = await step(x, "Building your next run…", "driver_next_run"); if (!res) return;
         if (res.ok && res.token) { toast(res.n ? `Run ${res.n}: ${res.stops} stops, ${res.trees} trees` : "Opening your run", 2200); location.hash = res.token; return; }
-        toast(res.error === "none_left" ? "There are no more collections waiting. Thank you! Tap I'm done for the day." : res.error === "team_busy" ? "Your team already has a run out. Check your messages." : res.error === "switched_off" ? "Call the office for your next run." : "Couldn't build a run. Call the office.", 2200); await load(); return; }
+        toast(res.error === "none_left" ? "There are no more collections waiting. Thank you! Tap I'm done for the day." : res.error === "team_busy" ? "Your team already has a run out. Check your messages." : res.error === "switched_off" ? "Call the office for your next run." : res.error === "paused" ? "The office has paused your team. Please call the office." : "Couldn't build a run. Call the office.", 2200); await load(); return; }
       if ("done" in k) { if (await step(x, "Saving…", "driver_done")) { await load(); window.scrollTo(0, 0); } return; }
       return; }
     const ap = e.target.closest("button[data-addphoto]");

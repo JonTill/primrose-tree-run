@@ -103,7 +103,8 @@
   // Message for a stop the phone tried to mark but the server refused
   const markErr = (e, team) => e === "already" ? (team ? "Already marked on the other phone" : "Changed on another phone. Showing the latest.")
     : e === "moved" ? (team ? "The office has moved this one. Getting your next job." : "Another team or the office has taken this stop.")
-    : e === "not_found" ? (team ? "This run has finished. Updating your screen." : "This run has been completed.") : "Couldn't save.";
+    : e === "not_found" ? (team ? "This run has finished. Updating your screen." : "This run has been completed.")
+    : e === "too_fast" ? "Too quick: mark each collection when you're at the house. Try again in a few seconds." : "Couldn't save.";
 
   W.FIELD = { modal, ask, confirmAct, notWhy, cfNote, shrink, photoStep, dropPick, dpOf, otherDrops, totLine, telLink, navUrl, callBtn, markErr };
 })(window);
