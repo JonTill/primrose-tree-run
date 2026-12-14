@@ -20,7 +20,7 @@ let stops = new Map(), runs = new Map(), teams = new Map(), settings = {}, signu
 let me = null, canWrite = true, got = { stops: false }, connected = false;   // connected: null = couldn't load
 let view = { tab: "runs", run: null }, preview = null, busy = false;
 let AREA = { core: 8, link: 3, max: 20 };
-try { const s = JSON.parse(localStorage.getItem("treerun-v2") || "null"); if (s && s.tab) view = s; if (view.tab === "dispatch") view = { ...view, tab: "settings", ssub: "run" }; } catch (e) { }
+try { const s = JSON.parse(localStorage.getItem("treerun-v2") || "null"); if (s && s.tab) view = s; if (view.tab === "dispatch" || (view.tab === "settings" && view.ssub === "run")) view = { ...view, tab: "addresses", asub: "build", ssub: "set" }; } catch (e) { }
 const isLive = () => settings && settings.mode === "live";
 const LG = () => !!(settings && settings.largeOn === true);   // large-tree matching switched on
 const planPct = () => { const v = parseInt(settings && settings.planPct, 10); return v >= 50 && v <= 120 ? v : 80; };
@@ -222,7 +222,7 @@ function copyBox(t) { const d = modal(`<h2>Copy this</h2><p class="hint">Your br
 function htmlText(h) { return String(h).replace(/<a [^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, (m, u, t) => t === u ? u : t + ": " + u).replace(/<li>/g, "- ").replace(/<\/(p|h3|ul|ol)>/g, "\n\n").replace(/<\/(li|tr)>/g, "\n").replace(/<br\s*\/?>/g, "\n").replace(/<\/td>/g, "  ").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\n{3,}/g, "\n\n").trim(); }
 // Shows the email with ways to send it. Resolves true only when the user confirms they sent it.
 function openMail({ to = [], bcc = [], subject = "", body = "", text = "" }) {
-  const txt = text || htmlText(body), bc = [...new Set(bcc)];
+  const txt = text || htmlText(body), bc = [...new Set(bcc)], link = (txt.match(/https?:\/\/[^\s<>"]+/) || [])[0] || "";
   const mailto = `mailto:${to.map(encodeURIComponent).join(",")}?${[bc.length ? `bcc=${bc.map(encodeURIComponent).join(",")}` : "", `subject=${encodeURIComponent(subject)}`, `body=${encodeURIComponent(txt)}`].filter(Boolean).join("&")}`;
   const owa = `https://outlook.office.com/mail/deeplink/compose?${[to.length ? `to=${encodeURIComponent(to.join(";"))}` : "", bc.length ? `bcc=${encodeURIComponent(bc.join(";"))}` : "", `subject=${encodeURIComponent(subject)}`, `body=${encodeURIComponent(txt)}`].filter(Boolean).join("&")}`;
   const copy = async t => { try { await navigator.clipboard.writeText(t); return true; } catch (e) { const ta = document.createElement("textarea"); ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select(); let ok = false; try { ok = document.execCommand("copy"); } catch (_) { } ta.remove(); return ok; } };
@@ -232,7 +232,7 @@ function openMail({ to = [], bcc = [], subject = "", body = "", text = "" }) {
       <div class="hint"><b>Subject:</b> ${esc(subject)}</div>
       <textarea class="msg" readonly style="min-height:160px" aria-label="Email text">${esc(txt)}</textarea>
       <div class="row" style="flex-wrap:wrap;gap:6px"><a class="btn" data-mo="owa" href="${esc(owa)}" target="_blank" rel="noopener">Open in Outlook (web)</a><a class="btn ghost" data-mo="app" href="${esc(mailto)}">Open in email app</a></div>
-      <div class="row" style="flex-wrap:wrap;gap:6px"><button class="btn ghost" data-mo="ca">Copy ${bc.length ? "addresses" : "address"}</button><button class="btn ghost" data-mo="cs">Copy subject</button><button class="btn ghost" data-mo="ct">Copy email text</button></div>
+      <div class="row" style="flex-wrap:wrap;gap:6px"><button class="btn ghost" data-mo="ca">Copy ${bc.length ? "addresses" : "address"}</button><button class="btn ghost" data-mo="cs">Copy subject</button><button class="btn ghost" data-mo="ct">Copy email text</button>${link ? `<button class="btn ghost" data-mo="cl">Copy link</button>` : ""}</div>
       <div class="hint">Open it in Outlook or your email app, check it and press Send there. Nothing opening? Use the Copy buttons and paste into a new email. Then tap <b>I've sent it</b>.</div>
       <div class="row" style="justify-content:flex-end"><button class="btn ghost" data-mo="x">Cancel</button><button class="btn blue" data-mo="ok">I've sent it</button></div>`);
     d.firstElementChild.style.maxWidth = "560px";
@@ -240,7 +240,7 @@ function openMail({ to = [], bcc = [], subject = "", body = "", text = "" }) {
     d.addEventListener("click", async e => { e.stopPropagation(); const b = e.target.closest("[data-mo]"); if (!b) { if (e.target === d) done(false); return; }
       const k = b.dataset.mo; if (k === "owa" || k === "app") return;   // links open normally
       if (k === "x") return done(false); if (k === "ok") return done(true);
-      const ok = await copy(k === "ca" ? (bc.length ? bc : to).join("; ") : k === "cs" ? subject : txt); toast(ok ? "Copied" : "Couldn't copy. Select the text and copy it yourself."); }); }); }
+      const ok = await copy(k === "ca" ? (bc.length ? bc : to).join("; ") : k === "cs" ? subject : k === "cl" ? link : txt); toast(ok ? "Copied" : "Couldn't copy. Select the text and copy it yourself."); }); }); }
 function mailErr(e) { const c = e && e.code;
   if (c === "server_not_connected") return "Microsoft 365 isn't connected. Ask Jon to check the Outlook connection.";
   if (c === "tool_error") return "Outlook refused: " + (e.message || "unknown reason");
@@ -422,7 +422,7 @@ function statusText(s) {
   if (s.status === "Missed") return s.replyAt ? "Customer replied, ready to rebook" : s.missedEmailAt ? "Missed, customer emailed" : "Missed, email not sent yet";
   if (s.status === "out") return "On a later run";
   return s.rebooked ? "Rebooked, waiting for a run" : "Waiting for a run"; }
-// Settings › Send an office run: the server suggests a load (same planner the phones use), the office sends it
+// Addresses › Build a manual run: the server suggests a load (same planner the phones use), the office sends it
 function renderDispatch(main) {
   const sel = $("#team-sel")?.value || preview?.teamId || "", team = teams.get(sel), cap = preview?.capacity ?? team?.capacity ?? "";
   const out = [...runs.values()].filter(r => r.state === "out").sort((a, b) => a.n - b.n);
@@ -595,10 +595,12 @@ function renderAddresses(main) {
   const q = ($("#addr-q")?.value ?? view.q ?? "").trim().toLowerCase();
   const all = [...stops.values()].sort((a, b) => a.ref - b.ref);
   const cat = s => s.status === "Collected" || s.status === "Closed" ? "done" : (s.status === "Missed" || outArea(s)) ? "iss" : "todo";
-  const asub = ["todo", "iss", "done"].includes(view.asub) ? view.asub : "todo", cnt = { todo: 0, iss: 0, done: 0 }; for (const s of all) cnt[cat(s)]++;
+  const asub = ["todo", "iss", "done", "build"].includes(view.asub) ? view.asub : "todo", cnt = { todo: 0, iss: 0, done: 0 }; for (const s of all) cnt[cat(s)]++;
   const hit = s => [s.name, s.address, s.postcode, s.phone, s.email, String(s.ref)].join(" ").toLowerCase().includes(q);
+  if (asub === "build") { const bar = `<div class="subtabs" role="tablist"><button data-asub="todo" aria-pressed="false">To collect (${cnt.todo})</button><button data-asub="iss" aria-pressed="false">Issues (${cnt.iss})</button><button data-asub="done" aria-pressed="false">Completed (${cnt.done})</button><button data-asub="build" aria-pressed="true">Build a manual run</button></div>`;
+    renderDispatch(main); main.insertAdjacentHTML("afterbegin", bar + `<div class="hint" style="margin-bottom:8px">Most teams use their team link. Build a run here for a team with no smartphone or poor signal, a mop-up day, an authorised out-of-area pickup or a big vehicle on a dense estate.</div>`); return; }
   const pool = all.filter(s => cat(s) === asub), hits = q ? pool.filter(hit) : pool, other = q ? all.filter(s => cat(s) !== asub && hit(s)).length : 0;
-  main.innerHTML = `<div class="subtabs" role="tablist"><button data-asub="todo" aria-pressed="${asub === "todo"}">To collect (${cnt.todo})</button><button data-asub="iss" aria-pressed="${asub === "iss"}">Issues (${cnt.iss})</button><button data-asub="done" aria-pressed="${asub === "done"}">Completed (${cnt.done})</button></div>
+  main.innerHTML = `<div class="subtabs" role="tablist"><button data-asub="todo" aria-pressed="${asub === "todo"}">To collect (${cnt.todo})</button><button data-asub="iss" aria-pressed="${asub === "iss"}">Issues (${cnt.iss})</button><button data-asub="done" aria-pressed="${asub === "done"}">Completed (${cnt.done})</button><button data-asub="build" aria-pressed="${asub === "build"}">Build a manual run</button></div>
   <div class="card"><div class="row" style="justify-content:space-between"><h2>Addresses (${all.length})</h2><button class="btn" data-addstop ${W_()}>Add a collection</button></div>
    <div class="field"><label for="addr-q">Search name, address, postcode or phone</label><input id="addr-q" type="text" value="${esc(q)}" placeholder="e.g. Hill Lane or B60 3"></div>
    <div class="hint">${({ todo: "Waiting or on the road.", iss: "Missed, or out of area: handle them on Needs attention.", done: "Collected, or closed." })[asub]} ${q ? `${hits.length} match${hits.length === 1 ? "" : "es"} here${other ? ` · ${other} more in the other tabs` : ""}` : hits.length > 40 ? "Showing the first 40. Search to find others." : ""}${q && hits.length > 40 ? " · showing the first 40" : ""}</div></div>
@@ -761,10 +763,9 @@ function editDrop(p) { return new Promise(async res => { try { await loadPC(); }
     b.disabled = true; const ok = await patch("settings/main", { dropPoints: next }); b.disabled = false; if (ok) close(true); });
   document.body.appendChild(d); d.querySelector("#dp-name").focus(); }); }
 function renderSettings(main) {
-  const dis = W_(), sub = ["run", "plan"].includes(view.ssub) ? view.ssub : "set";
-  const bar = `<div class="subtabs" role="tablist"><button data-ssub="set" aria-pressed="${sub === "set"}">Settings</button><button data-ssub="run" aria-pressed="${sub === "run"}">Send an office run</button><button data-ssub="plan" aria-pressed="${sub === "plan"}">Planning figures</button></div>`;
+  const dis = W_(), sub = ["plan"].includes(view.ssub) ? view.ssub : "set";
+  const bar = `<div class="subtabs" role="tablist"><button data-ssub="set" aria-pressed="${sub === "set"}">Settings</button><button data-ssub="plan" aria-pressed="${sub === "plan"}">Planning figures</button></div>`;
   if (sub === "plan") { renderPlan(main, bar); return; }
-  if (sub === "run") { renderDispatch(main); main.insertAdjacentHTML("afterbegin", bar + `<div class="hint" style="margin-bottom:8px">Most teams use their team link. Build a run here for a team with no smartphone or poor signal, a mop-up day, an authorised out-of-area pickup or a big vehicle on a dense estate.</div>`); return; }
   loadOfficeUsers(); loadRole();
   const oaN = [...stops.values()].filter(outArea).length, st = dropStats();
   main.innerHTML = bar + `<div class="card" style="margin-bottom:10px"><h2>Backup run sheets</h2><div class="hint">If the app stops working on a collection day, hand teams paper sheets instead. This makes a PDF of every address still waiting: 10 collections a page, in driving order, grouped by drop-off. <b>Save a fresh copy the evening before each collection day</b> (if the system is down you can't make one). Choose <b>Save as PDF</b> in the print window.</div>
@@ -877,7 +878,7 @@ const HELP = [
     ["See where every team is", "<b>Teams Status</b>: On road, Returning to unload, Unloading, Completed and Logged off. <b>Map</b> shows teams on the road and the jobs they're holding."],
     ["A team gave up or missed a step", "Open the run on Teams Status. <b>Move this run on</b>: <b>Abandoned</b> puts unmarked stops back on the list for another team; or move it to Unloading, Completed or Logged off."],
     ["Stop a team getting new jobs", "Teams tab, <b>Pause Jobs</b> on the team. It turns red (<b>Resume Jobs</b>) until you tap it again."],
-    ["A team has no smartphone, or it's a mop-up day", "Settings tab, <b>Send an office run</b>. Pick the team, <b>Build run</b>, then <b>Send run &amp; copy driver link</b>. Paste the link into a text; it is also emailed to the team."],
+    ["A team has no smartphone, or it's a mop-up day", "Addresses tab, <b>Build a manual run</b>. Pick the team, <b>Build run</b>, then <b>Send run &amp; copy driver link</b>. Paste the link into a text; it is also emailed to the team."],
     ["Late booking or phone booking", "Addresses tab, <b>Add a collection</b>. Tick Large tree if it needs a bigger vehicle."]]],
   ["Missed trees and problems", [
     ["A tree was missed", "<b>Needs attention</b>: <b>Email customer</b>, send it, tap <b>I've sent it</b>. When they reply, tap <b>Customer replied</b>, then <b>Rebook</b>. Each address gets one rebook."],
