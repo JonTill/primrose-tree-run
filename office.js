@@ -26,6 +26,7 @@ const LG = () => !!(settings && settings.largeOn === true);   // large-tree matc
 const planPct = () => { const v = parseInt(settings && settings.planPct, 10); return v >= 50 && v <= 120 ? v : 80; };
 const MAX_TEAMS = () => Math.max(1, parseInt(settings.maxTeams, 10) || 15);
 const officeNo = () => String(settings.officePhone || "").trim();
+const SPREAD = () => { const n = (v, d) => v === "" || v == null || !Number.isFinite(+v) ? d : +v; return { min: n(settings.spreadMinMi, 0.5), max: n(settings.spreadMaxMi, 2) }; };
 const GUARD = () => ({ on: settings.guardOn !== false, job: Number.isFinite(+settings.guardJobMins) && settings.guardJobMins !== "" && settings.guardJobMins != null ? +settings.guardJobMins : 1,
   run: Number.isFinite(+settings.guardRunMins) && settings.guardRunMins !== "" && settings.guardRunMins != null ? +settings.guardRunMins : 15 });
 
@@ -459,6 +460,8 @@ function renderDispatch(main) {
 
 /* ===== 10 Map ===== */
 let MAP = null, mapEl = null, mapLayers = null, mapPos = [], mapPosAt = 0, leafletLoading = null;
+const MAP_LABEL_ZOOM = 15;   // below this, teams are numbered circles and drop-offs small flags (names on hover)
+const teamNo = t => 1 + [...teams.values()].sort((a, b) => String(a.id).localeCompare(String(b.id))).findIndex(x => x.id === t.id);
 function loadLeaflet() { if (window.L) return Promise.resolve(); if (leafletLoading) return leafletLoading;
   leafletLoading = new Promise((res, rej) => { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"; document.head.appendChild(l);
     const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"; s.onload = () => res(); s.onerror = () => { leafletLoading = null; rej(new Error("map")); }; document.head.appendChild(s); });
@@ -479,9 +482,11 @@ function drawMap() { if (!MAP || !window.L) return; mapLayers.clearLayers();
     else if ((s.status === "" && !outArea(s)) || s.status === "Missed") L.circleMarker([s.lat, s.lon], { radius: s.large && LG() ? 5 : 4, color: "#c62828", weight: s.large && LG() ? 2 : 1, fillColor: "#e53935", fillOpacity: .7 }).bindTooltip(`${s.status === "Missed" ? "Missed" : "To collect"}: ${tt(s)}`).addTo(mapLayers);
     else if (outArea(s)) L.circleMarker([s.lat, s.lon], { radius: 6, color: "#4a148c", weight: 2, fillColor: "#ab47bc", fillOpacity: .9 }).bindTooltip(`Out of area (${areaWhy(s)}): ${tt(s)}`).addTo(mapLayers);
     else if (s.status === "out") { const r = runs.get(s.run); L.circleMarker([s.lat, s.lon], { radius: 7, color: "#7f0000", weight: 3, fillColor: "#e53935", fillOpacity: 1 }).bindTooltip(`${esc(r ? r.team : "")} on the way: ${tt(s)}`).addTo(mapLayers); } }
-  // drop-off points, straight from Settings (redrawn whenever they change)
+  // drop-off points, straight from Settings (redrawn whenever they change); full labels only when zoomed right in
+  const big = MAP.getZoom() >= MAP_LABEL_ZOOM;
   for (const p of dropList()) { if (p.lat == null || p.lon == null) continue; const off = p.active === false, main1 = p.id === "hq" || p.id === mainDropId();
-    const icon = L.divIcon({ className: "", html: `<div style="background:${off ? "#9aa5b1" : "#1565c0"};color:#fff;font:700 12px/1.2 system-ui,sans-serif;padding:4px 8px;border-radius:6px;border:2px solid #fff;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.45);transform:translate(-50%,-50%);display:inline-block">&#9873; ${esc(p.name)}${off ? " (off)" : main1 ? " · main" : ""}</div>` });
+    const icon = L.divIcon({ className: "", html: big ? `<div style="background:${off ? "#9aa5b1" : "#1565c0"};color:#fff;font:700 12px/1.2 system-ui,sans-serif;padding:4px 8px;border-radius:6px;border:2px solid #fff;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.45);transform:translate(-50%,-50%);display:inline-block">&#9873; ${esc(p.name)}${off ? " (off)" : main1 ? " · main" : ""}</div>`
+      : `<div style="background:${off ? "#9aa5b1" : "#1565c0"};color:#fff;font:700 11px/18px system-ui,sans-serif;width:20px;height:20px;text-align:center;border-radius:4px;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.45);transform:translate(-50%,-50%)">&#9873;</div>` });
     L.marker([+p.lat, +p.lon], { icon, zIndexOffset: 500 }).bindTooltip(`Drop-off: ${esc(p.name)}${off ? " (switched off)" : ""}<br>${esc([p.address, p.postcode].filter(Boolean).join(", "))}${p.hours ? "<br>" + esc(p.hours) : ""}`).addTo(mapLayers); }
   for (const t of teams.values()) { const r = [...runs.values()].find(x => x.teamId === t.id && x.state === "out"); const lastRun = r || [...runs.values()].filter(x => x.teamId === t.id).sort((a, b) => new Date(b.sentAt) - new Date(a.sentAt))[0];
     const w = teamWhere(t, lastRun); if (!w) continue;
@@ -489,17 +494,19 @@ function drawMap() { if (!MAP || !window.L) return; mapLayers.clearLayers();
     const offAt = Math.max(t.loggedOffAt ? +new Date(t.loggedOffAt) : 0, lastRun && lastRun.doneAt ? +new Date(lastRun.doneAt) : 0);
     if (!r && offAt && offAt >= +new Date(w.at || 0)) continue;
     const fresh = w.at && Date.now() - new Date(w.at) < 15 * 60e3;
-    const icon = L.divIcon({ className: "", html: `<div style="background:${r ? "#1d2b36" : "#6b7680"};color:#fff;font:700 12px/1.2 system-ui,sans-serif;padding:3px 7px;border-radius:999px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.4);opacity:${fresh ? 1 : .6};transform:translate(-50%,-50%);display:inline-block">${esc(t.name)}</div>` });
-    L.marker([w.lat, w.lon], { icon }).bindTooltip(`${esc(t.name)} · ${r ? `run ${r.n}` : "not on a run"} · last seen ${w.at ? ago(w.at) : ""} (${w.how === "phone" ? "phone" : "last job"})`).addTo(mapLayers); } }
+    const icon = L.divIcon({ className: "", html: big ? `<div style="background:${r ? "#1d2b36" : "#6b7680"};color:#fff;font:700 12px/1.2 system-ui,sans-serif;padding:3px 7px;border-radius:999px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.4);opacity:${fresh ? 1 : .6};transform:translate(-50%,-50%);display:inline-block">${teamNo(t)} · ${esc(t.name)}</div>`
+      : `<div style="background:${r ? "#1d2b36" : "#6b7680"};color:#fff;font:700 11px/20px system-ui,sans-serif;width:22px;height:22px;text-align:center;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4);opacity:${fresh ? 1 : .6};transform:translate(-50%,-50%)">${teamNo(t)}</div>` });
+    L.marker([w.lat, w.lon], { icon }).bindTooltip(`${teamNo(t)} · ${esc(t.name)} · ${r ? `run ${r.n}` : "not on a run"} · last seen ${w.at ? ago(w.at) : ""} (${w.how === "phone" ? "phone" : "last job"})`).addTo(mapLayers); } }
 async function renderMap(main) {
   const live = [...runs.values()].filter(r => r.state === "out").sort((a, b) => a.n - b.n);
   main.innerHTML = `<div id="mapwrap" style="height:min(70vh,620px);border-radius:12px;overflow:hidden;border:1px solid var(--line);background:var(--surface)"><div class="empty" id="mapload">Loading map…</div></div>
-   <div class="hint" style="margin:6px 0 10px"><b style="color:#1565c0">Blue labels</b>: drop-off points (grey = switched off). <b>Dark labels</b>: teams on a run; <b style="color:#6b7680">grey labels</b>: teams between runs, at their last known place until they log off (faded if not seen for 15 minutes). <b style="color:#c62828">Red</b>: trees still to collect (bigger red with a dark ring = a team is on the way${LG() ? "; thicker ring = large tree" : ""}). <b style="color:#1e8e3e">Green</b>: trees collected. <b style="color:#7b1fa2">Purple</b>: out of area, not given to teams until the office authorises them on Needs attention. Inside the inner dashed circle (${AREA.core} km) everything is collected; out to the outer circle (${AREA.max} km) an address is collected if another booking is within ${AREA.link} km. Dark labels: teams on a run; grey labels: teams back or between runs; faded: not seen for 15 minutes. Positions come from team phones when they allow it, otherwise their last job, and refresh every 30 seconds.</div>
+   <div class="hint" style="margin:6px 0 10px"><b style="color:#1565c0">Blue flags</b>: drop-off points (grey = switched off). <b>Dark numbered circles</b>: teams on a run; <b style="color:#6b7680">grey circles</b>: teams between runs, at their last known place until they log off (faded if not seen for 15 minutes). <b style="color:#c62828">Red</b>: trees still to collect (bigger red with a dark ring = a team is on the way${LG() ? "; thicker ring = large tree" : ""}). <b style="color:#1e8e3e">Green</b>: trees collected. <b style="color:#7b1fa2">Purple</b>: out of area, not given to teams until the office authorises them on Needs attention. Inside the inner dashed circle (${AREA.core} km) everything is collected; out to the outer circle (${AREA.max} km) an address is collected if another booking is within ${AREA.link} km. Positions come from team phones when they allow it, otherwise their last job, and refresh every 30 seconds.</div>
+   <div class="hint" style="margin:-4px 0 10px"><b>Team numbers:</b> ${[...teams.values()].sort((a, b) => String(a.id).localeCompare(String(b.id))).map(t => `${teamNo(t)} ${esc(t.name)}`).join(" · ") || "no teams yet"}. Zoom right in to see names on the map, or hover over a marker.</div>
    <h3>On the road (${live.length})</h3>${live.length ? `<div class="list">${live.map(r => { const t = teams.get(r.teamId) || {}; const w = teamWhere(t, r); const cur = (r.refs || []).map(x => stops.get(x)).find(s => s && s.run === r.id && s.status === "out"); return `<div class="miss"><div class="top"><b>${esc(r.team)} · run ${r.n}</b>${phaseChip(r)}</div><div class="hint">${cur ? `Now: ${esc(short(cur.address))}, ${esc(cur.postcode)}` : "No job right now"}${w ? ` · seen ${w.how === "phone" ? "by phone" : "at last job"} ${w.at ? ago(w.at) : ""}` : ""}</div></div>`; }).join("")}</div>` : `<div class="empty">No teams on the road.</div>`}`;
   try { await loadLeaflet(); } catch (e) { const ml = document.getElementById("mapload"); if (ml) ml.textContent = "Couldn't load the map. Check the internet connection."; return; }
   if (!mapEl) { mapEl = document.createElement("div"); mapEl.style.cssText = "width:100%;height:100%"; }
   const wrap = document.getElementById("mapwrap"); if (!wrap) return; wrap.innerHTML = ""; wrap.appendChild(mapEl);
-  if (!MAP) { MAP = L.map(mapEl, { zoomControl: true, preferCanvas: true }).setView([HQ.lat, HQ.lon], 11); L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap" }).addTo(MAP); mapLayers = L.layerGroup().addTo(MAP); }
+  if (!MAP) { MAP = L.map(mapEl, { zoomControl: true, preferCanvas: true }).setView([HQ.lat, HQ.lon], 11); L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap" }).addTo(MAP); mapLayers = L.layerGroup().addTo(MAP); MAP.on("zoomend", drawMap); }
   setTimeout(() => MAP.invalidateSize(), 50); drawMap(); fetchPositions(); }
 
 /* ===== 11 Needs attention ===== */
@@ -770,6 +777,10 @@ function renderSettings(main) {
    <div class="hint" style="margin-bottom:8px">When a team starts a run, this much of their expected load is planned as one route. After that they're given the next nearest tree on the way back, one at a time, until they tap <b>Van full</b>. Planning less means fewer jobs put back on the list when a van fills early. Each team's expected load is learned from their earlier runs.</div>
    <div class="row"><div class="field" style="flex:0 1 220px"><label for="plan-pct">Plan ahead (% of expected load)</label><input id="plan-pct" type="number" min="50" max="120" step="5" value="${planPct()}"></div><button class="btn" data-saveplanpct ${dis}>Save</button></div>
    <label style="display:flex;gap:8px;align-items:flex-start;font-weight:600;margin-top:10px"><input type="checkbox" data-largeon ${LG() ? "checked" : ""} ${dis} style="margin-top:3px"><span>Use large-tree matching<br><span class="hint" style="font-weight:400">When on, trees marked large only go to teams that can take them, and large-tree labels and buttons show. When off, any team can be sent to any tree; large-tree details are still recorded, just hidden.</span></span></label></div>
+  <div class="card" style="margin-top:10px"><h2>Spread teams out</h2>
+   <div class="hint" style="margin-bottom:8px">Each team run starts a random distance from where the team sets off (usually its drop-off), between these two distances, and in a direction no other team is working. Max 0 switches it off.</div>
+   <div class="row"><div class="field" style="flex:0 1 200px"><label for="sp-min">Minimum distance (miles)</label><input id="sp-min" type="number" min="0" max="5" step="0.1" inputmode="decimal" value="${SPREAD().min}" ${dis}></div>
+   <div class="field" style="flex:0 1 200px"><label for="sp-max">Maximum distance (miles)</label><input id="sp-max" type="number" min="0" max="5" step="0.1" inputmode="decimal" value="${SPREAD().max}" ${dis}></div><button class="btn" data-savespread ${dis}>Save</button></div></div>
   <div class="card" style="margin-top:10px"><h2>Click-through checks</h2>
    <div class="hint" style="margin-bottom:8px">Stops a team tapping through jobs without collecting them. A job marked too soon after the last one is refused ("slow down"). A run that collects trees faster than the minimum run time <b>pauses the team</b> and shows under Needs attention for the office to check. Always switched on when you go Live.</div>
    <label style="display:flex;gap:8px;align-items:center;font-weight:600;margin-bottom:8px"><input type="checkbox" id="g-on" ${GUARD().on ? "checked" : ""} ${dis}> Checks on</label>
@@ -995,6 +1006,9 @@ const ACT = {
   async esno(b, d) { return startAnswer(d.esno, false); },
   // ---- settings ----
   async sumax() { const v = parseInt($("#su-max").value, 10); if (!(v >= 1 && v <= 200)) { toast("Enter a team limit from 1 to 200"); return; } if (await patch("settings/main", { maxTeams: v })) toast(`Team limit set to ${v}`); },
+  async savespread() { const r1 = v => Math.round(parseFloat(v) * 10) / 10, mn = r1($("#sp-min").value), mx = r1($("#sp-max").value);
+    if (!(mn >= 0 && mn <= 5) || !(mx >= 0 && mx <= 5)) { toast("Enter 0 to 5 miles"); return; } if (mn > mx) { toast("The minimum can't be more than the maximum"); return; }
+    if (await patch("settings/main", { spreadMinMi: mn, spreadMaxMi: mx })) toast(mx > 0 ? `Runs start ${mn}–${mx} miles out` : "Spreading out switched off"); },
   async saveguard() { const on = $("#g-on").checked, job = Math.round(parseFloat($("#g-job").value) * 2) / 2, run = parseInt($("#g-run").value, 10);
     if (!(job >= 0 && job <= 10) || !(run >= 0 && run <= 180)) { toast("Between jobs: 0 to 10 minutes. Run: 0 to 180 minutes."); return; }
     if (await patch("settings/main", { guardOn: on, guardJobMins: job, guardRunMins: run })) toast(on ? `Checks on: ${job} min between jobs, ${run} min per run` : "Click-through checks off"); },
