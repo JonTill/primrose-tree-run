@@ -151,7 +151,8 @@
       busy = true; const res = await rpc("team_set_drop", { p_token: teamToken, p_id: id }); busy = false;
       if (res && res.error) toast("Couldn't change it. Try again."); else if (res) toast(res.homeDrop ? `Drop-off: ${res.homeDrop.name}` : "No drop-off chosen"); await load(); return; }
     const st = e.target.closest("[data-start]");
-    if (st) { const p = data.team.homeDrop ? null : await whereStart(); if (p === undefined) return; busy = true; st.disabled = true; st.textContent = "Finding your first collection…";
+    if (st) { if (data.team.homeDrop && !geoOK) getPos(10000);   // so the office map can see where the team is
+      const p = data.team.homeDrop ? null : await whereStart(); if (p === undefined) return; busy = true; st.disabled = true; st.textContent = "Finding your first collection…";
       const res = await rpc("team_start", { p_token: teamToken, p_lat: p?.lat ?? null, p_lon: p?.lon ?? null, p_acc: p?.acc ?? null }); busy = false;
       if (res && res.error) toast(res.error === "none_left" ? "There are no collections waiting. Thank you!" : res.error === "paused" ? "The office has paused your link." : res.error === "switched_off" ? "The office will send your runs." : res.error === "out_of_hours" ? "It's outside your agreed times. Ask the office to start early." : "Couldn't start a run. Call the office.");
       view = "home"; await load(); window.scrollTo(0, 0); return; }
