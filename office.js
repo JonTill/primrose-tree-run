@@ -322,25 +322,31 @@ function backupPages() {
   return pages; }
 function loadQR() { return window.qrcode ? Promise.resolve(true) : new Promise(res => { const sc = document.createElement("script"); sc.src = "https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"; sc.onload = () => res(true); sc.onerror = () => res(false); document.head.appendChild(sc); }); }
 function qrSvg(text) { try { const q = window.qrcode(0, "M"); q.addData(text); q.make(); return q.createSvgTag({ cellSize: 2, margin: 0, scalable: true }); } catch (e) { return ""; } }
-async function backupSheets(w) {
-  const pages = backupPages(); if (!pages.length) { w.close(); toast("No addresses waiting"); return; }
+async function backupSheets(w) { const pages = backupPages(); if (!pages.length) { w.close(); toast("No addresses waiting"); return; } return printSheets(w, pages); }
+// a manual run on paper: its stops in run order, unload at the team's drop-off
+const runDrop = r => { const ok = d => d && d.lat != null && d.lon != null, t = teams.get(r.teamId) || {}, act = dropList().filter(d => d.active !== false);
+  return (ok(r.homeDrop) && r.homeDrop) || act.find(d => d.id === t.homeDrop) || (ok(r.dropPoint) && r.dropPoint) || act[0] || HQ_DROP; };
+async function runSheet(w, r) { const list = runStops(r).filter(s => s.status !== "Collected" && s.status !== "Closed");
+  if (!list.length) { w.close(); toast("Nothing left to collect on this run"); return; }
+  return printSheets(w, [{ drop: runDrop(r), stops: list }], { run: r }); }
+async function printSheets(w, pages, o = {}) {
   const qrOK = await loadQR(), logo = await fetch(BASE_URL + "primrose.png").then(r => r.ok ? r.blob() : null).then(b => b && new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = () => res(""); f.readAsDataURL(b); })).catch(() => ""), off = officeNo(), made = new Date().toLocaleString("en-GB", { timeZone: "Europe/London", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-  const no = i => "B-" + String(i + 1).padStart(3, "0"), dAddr = d => [d.address, d.postcode].filter(Boolean).join(", ");
+  const no = i => o.run ? `Run ${o.run.n}` : "B-" + String(i + 1).padStart(3, "0"), dAddr = d => [d.address, d.postcode].filter(Boolean).join(", ");
   const sheet = (pg, i) => { const tr = pg.stops.reduce((a, s) => a + (+s.trees || 1), 0);
-    return `<section class="pg"><header><div>${logo ? `<img src="${logo}" alt="Primrose Hospice"> ` : ""}<b>Primrose Hospice TreeCycle ${EV_YEAR}</b> · Backup sheet <b>${no(i)}</b> · ${esc(areaOf(pg.stops))}</div><div>${pg.stops.length} collections · ${tr} trees · Unload at <b>${esc(pg.drop.name)}</b>, ${esc(dAddr(pg.drop))}</div></header>
+    return `<section class="pg"><header><div>${logo ? `<img src="${logo}" alt="Primrose Hospice"> ` : ""}<b>Primrose Hospice TreeCycle ${EV_YEAR}</b> · ${o.run ? `Run sheet · <b>${no(i)}</b> · ${esc(o.run.team)}` : `Backup sheet <b>${no(i)}</b>`} · ${esc(areaOf(pg.stops))}</div><div>${pg.stops.length} collections · ${tr} trees · Unload at <b>${esc(pg.drop.name)}</b>, ${esc(dAddr(pg.drop))}</div></header>
     <table class="sh"><thead><tr><th>#</th><th>Ref</th><th>Name / address</th><th>Phone</th><th>Trees</th><th>Where the tree is</th><th>Map</th><th>Collected</th><th>Not collected (why)</th></tr></thead><tbody>
     ${pg.stops.map((s, k) => `<tr><td>${k + 1}</td><td>${esc(s.ref)}</td><td><b>${esc(s.name || "")}</b><br>${esc(s.address || "")}${s.postcode ? ", " + esc(s.postcode) : ""}</td><td>${esc(s.phone || "")}</td><td class="c"><b>${+s.trees || 1}</b></td><td>${esc(s.where || "")}</td><td class="qr">${qrOK ? qrSvg(`https://www.google.com/maps/search/?api=1&query=${(+s.lat).toFixed(6)},${(+s.lon).toFixed(6)}`) : ""}</td><td class="c"><span class="bx"></span> ____</td><td><span class="bx"></span></td></tr>`).join("")}
-    </tbody></table><footer>Team: ______________________ Date: __________ · Collected: tick and write the number of trees. Not collected: tick and write why (no tree out / can't find / too big / other).${off ? ` · Office: <b>${esc(off)}</b>` : ""} · Hand this sheet back to the office.</footer></section>`; };
+    </tbody></table><footer>${o.run ? "" : "Team: ______________________ "}Date: __________ · Collected: tick and write the number of trees. Not collected: tick and write why (no tree out / can't find / too big / other).${off ? ` · Office: <b>${esc(off)}</b>` : ""} · Hand this sheet back to the office.</footer></section>`; };
   const idx = `<section class="pg">${logo ? `<img src="${logo}" alt="Primrose Hospice" style="height:16mm">` : ""}<h1>Primrose Hospice TreeCycle ${EV_YEAR} · Backup run sheets</h1><p>Made ${esc(made)} · ${pages.length} sheets · ${pages.reduce((a, p) => a + p.stops.length, 0)} addresses still waiting. Only use these if the app isn't working. Give each team one sheet at a time and note which team has which sheet. When the app is back, the office marks each address from the returned sheets.</p>
     <table><thead><tr><th>Sheet</th><th>Area</th><th>Collections</th><th>Trees</th><th>Unload at</th><th>Team</th></tr></thead><tbody>${pages.map((p, i) => `<tr><td><b>${no(i)}</b></td><td>${esc(areaOf(p.stops))}</td><td>${p.stops.length}</td><td>${p.stops.reduce((a, s) => a + (+s.trees || 1), 0)}</td><td>${esc(p.drop.name)}</td><td></td></tr>`).join("")}</tbody></table></section>`;
-  w.document.open(); w.document.write(`<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>TreeCycle backup run sheets ${esc(made)}</title><style>
+  w.document.open(); w.document.write(`<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>${o.run ? `TreeCycle run ${o.run.n} - ${esc(o.run.team)}` : `TreeCycle backup run sheets ${esc(made)}`}</title><style>
     @page { size: A4 landscape; margin: 9mm; } * { box-sizing: border-box; } body { font: 9.5pt/1.25 Arial, Helvetica, sans-serif; color: #111; margin: 0; }
     .pg { page-break-after: always; break-after: page; } .pg:last-child { page-break-after: auto; } h1 { font-size: 15pt; color: #00905e; margin: 0 0 6px; }
     header { border-bottom: 3px solid #f5c400; padding-bottom: 4px; margin-bottom: 4px; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
     header b { color: #00573a; } header img { height: 7mm; vertical-align: middle; margin-right: 4px; } table { width: 100%; border-collapse: collapse; } th, td { border: 1px solid #999; padding: 3px 4px; vertical-align: top; text-align: left; }
     th { background: #e8f4ee; font-size: 8.5pt; } td.c { text-align: center; } td.qr { width: 15mm; } td.qr svg { width: 13mm; height: 13mm; display: block; }
     .bx { display: inline-block; width: 4mm; height: 4mm; border: 1.5px solid #111; vertical-align: middle; } footer { margin-top: 4px; font-size: 8.5pt; }
-    table.sh tbody tr { height: 15.5mm; page-break-inside: avoid; }</style></head><body>${idx}${pages.map(sheet).join("")}</body></html>`);
+    table.sh tbody tr { height: 15.5mm; page-break-inside: avoid; }</style></head><body>${o.run ? "" : idx}${pages.map(sheet).join("")}</body></html>`);
   w.document.close(); const go = () => { try { w.focus(); w.print(); } catch (e) { } }; const im = [...w.document.images]; Promise.all(im.map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; }))).then(() => setTimeout(go, 300)); }
 
 /* ===== 9 Teams Status (runs) and office runs ===== */
@@ -390,7 +396,7 @@ function renderRun(main, r) {
   <h2 style="margin-top:10px">Run ${r.n} · ${esc(r.team)}</h2>
   <div style="font-weight:700">${esc(whoRun(r))}</div>
   <div class="sub">${esc(areaOf(list))} · ${list.length} stops · ${treesTxt(r, list)} · sent ${tm(r.sentAt)}</div>
-  <div class="row" style="margin-block:10px">${driverLink(r) ? `<button class="btn" data-copydl="${esc(r.id)}">Copy driver link</button><button class="btn ghost" data-emailrun="${esc(r.id)}">${r.emailedAt ? "Email link again" : "Email link to driver"}</button>` : ""}
+  <div class="row" style="margin-block:10px">${driverLink(r) ? `<button class="btn" data-copydl="${esc(r.id)}">Copy driver link</button><button class="btn ghost" data-emailrun="${esc(r.id)}">${r.emailedAt ? "Email link again" : "Email link to driver"}</button>` : ""}${r.state === "out" && r.mode !== "live" ? `<button class="btn ghost" data-runsheet="${esc(r.id)}">Print run sheet</button>` : ""}
    ${r.state === "out" && r.mode !== "live" ? `<button class="btn blue" data-return="${esc(r.id)}" ${dis}>Complete run: mark ${open} collected${missedHere ? `, ${missedHere} stay missed` : ""}</button>` : ""}</div>
   ${driverLink(r) ? `<div class="hint" style="margin-bottom:6px">Driver link: <a href="${esc(driverLink(r))}" target="_blank" rel="noopener">open the driver's view</a>. Tap <b>Copy driver link</b> and paste it into a text to the team. It's also in the email.</div>` : ""}
   <div class="hint" style="margin-bottom:8px">${r.emailedAt ? `Emailed to ${esc(r.emailedTo)} ${tm(r.emailedAt)}.` : "Not emailed yet."}</div>
@@ -442,8 +448,8 @@ function renderDispatch(main) {
       ${list.length ? `<ol class="list" style="padding-left:18px;margin:0">${list.map(s => `<li><span style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:2px 0"><span>${esc(s.name)}, ${esc(short(s.address))} · ${trees(s.trees)}${s.rebooked ? ' <span class="chip warn">2nd visit</span>' : ""}${s.large && LG() ? ' <span class="chip out">Large tree</span>' : ""}</span><button class="btn ghost tsm" style="width:auto;flex:none" data-pvdel="${s.ref}" title="Take this address off the run">Remove</button></span></li>`).join("")}</ol>`
         : `<div class="empty">No addresses on this run yet. Search below and tap Add, or tap Fill the run automatically.</div>`}
       ${over ? `<div class="hint" style="color:var(--bad)">More trees than this run's ${capNow}: remove some, or raise Trees this run.</div>` : ""}
-      <div class="row" style="flex-wrap:wrap;gap:6px"><button class="btn bad" data-send ${canWrite && list.length && list.length <= 30 ? "" : "disabled"}>Send run &amp; copy driver link</button>${tr < capNow ? `<button class="btn" data-pvfill>${list.length ? "Fill the rest automatically" : "Fill the run automatically"}</button>` : ""}${list.length > 1 ? `<button class="btn ghost" data-pvorder>Put in driving order</button>` : ""}<button class="btn ghost" data-cancelpv>Cancel</button></div>
-      <div class="hint">Sending marks these stops as on the road, emails the driver link to the team and copies the link so you can paste it into a text. The driver can add more stops near them at the end of the run.</div>
+      <div class="row" style="flex-wrap:wrap;gap:6px"><button class="btn bad" data-send ${canWrite && list.length && list.length <= 30 ? "" : "disabled"}>Send run &amp; copy driver link</button><button class="btn ghost" data-sendprint ${canWrite && list.length && list.length <= 30 ? "" : "disabled"}>Send run &amp; print run sheet</button>${tr < capNow ? `<button class="btn" data-pvfill>${list.length ? "Fill the rest automatically" : "Fill the run automatically"}</button>` : ""}${list.length > 1 ? `<button class="btn ghost" data-pvorder>Put in driving order</button>` : ""}<button class="btn ghost" data-cancelpv>Cancel</button></div>
+      <div class="hint">Sending marks these stops as on the road, emails the driver link to the team and copies the link so you can paste it into a text. The driver can add more stops near them at the end of the run. For a team with no smartphone, <b>Send run &amp; print run sheet</b> gives them the run on paper; when it comes back, open the run in Teams Status, mark any missed stops, then <b>Complete run</b>.</div>
       <h3 style="margin-top:12px">Add addresses</h3>
       <div class="field"><label for="pv-q">Search by name, street, postcode or ref</label><input id="pv-q" type="text" autocomplete="off" value="${esc(view.pvq || "")}" placeholder="e.g. Birmingham Road, B60 2, 245"></div>
       ${cands.length ? `<div class="hint">${q ? `Matches (${cands.length}${cands.length === 12 ? "+" : ""})` : "Nearest to this run"}</div><ul class="list" style="list-style:none;padding:0;margin:4px 0 0">${cands.map(addRow).join("")}</ul>` : `<div class="hint">${q ? "No waiting addresses match." : "Search for an address to start the run."}</div>`}</div>`; }
@@ -938,7 +944,10 @@ const ACT = {
     const ok = await copyText(driverLink(run));
     preview = null; toast(ok ? `Run ${r.n} sent · driver link copied` : `Run ${r.n} sent`);
     view = { tab: "runs", run: r.id }; save(); render(); window.scrollTo(0, 0);
-    if (t.email) emailRun(runs.get(r.id)).then(em => { if (em) toast(`Run ${r.n} emailed to ${t.email}`); }); },
+    if (t.email) emailRun(runs.get(r.id)).then(em => { if (em) toast(`Run ${r.n} emailed to ${t.email}`); }); return r.id; },
+  async sendprint() { const w = window.open("", "_blank"); if (!w) { toast("Allow pop-ups for this page, then try again"); return; } w.document.write("<p style='font:14px Arial'>Making the run sheet…</p>");
+    const id = await ACT.send(); if (!id) { w.close(); return; } await runSheet(w, runs.get(id)); },
+  async runsheet(b, d) { const r = runs.get(d.runsheet); if (!r) return; const w = window.open("", "_blank"); if (!w) { toast("Allow pop-ups for this page, then try again"); return; } w.document.write("<p style='font:14px Arial'>Making the run sheet…</p>"); await runSheet(w, r); },
   async emailrun(b, d) { const r = runs.get(d.emailrun); b.textContent = "Sending…"; if (await emailRun(r)) toast(`Driver link emailed for run ${r.n}`); render(); },
   async copydl(b, d) { const ok = await copyText(driverLink(runs.get(d.copydl))); toast(ok ? "Driver link copied" : "Couldn't copy"); },
   async ref(b, d) { if (d.v !== "Missed") return;   // Missed button on a run's stop: mark missed, or undo
