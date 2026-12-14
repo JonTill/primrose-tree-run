@@ -422,15 +422,26 @@ function renderDispatch(main) {
   const sel = $("#team-sel")?.value || preview?.teamId || "", team = teams.get(sel), cap = preview?.capacity ?? team?.capacity ?? "";
   const out = [...runs.values()].filter(r => r.state === "out").sort((a, b) => a.n - b.n);
   const reserved = s => !!(s.planRun && runs.get(s.planRun) && runs.get(s.planRun).state === "out");
-  const queue = [...stops.values()].filter(s => s.status === "" && !outArea(s) && !reserved(s));
+  const picked = new Set(preview ? preview.refs : []);
+  const queue = [...stops.values()].filter(s => s.status === "" && !outArea(s) && !reserved(s) && !picked.has(s.ref));
   const qTrees = queue.reduce((a, s) => a + s.trees, 0), rb = queue.filter(s => s.rebooked).length;
   let pv = "";
   if (preview) { const list = preview.refs.map(r => stops.get(r)).filter(Boolean), tr = list.reduce((a, s) => a + s.trees, 0), nextN = Math.max(0, ...[...runs.values()].map(r => r.n || 0)) + 1;
-    pv = list.length ? `<div class="card"><div class="row" style="justify-content:space-between"><h2>Run ${nextN} · ${esc(areaOf(list))}</h2><span class="chip">${list.length} stops · ${tr}/${preview.capacity} trees</span></div>
-      <ol class="list" style="padding-left:18px;margin:0">${list.map(s => `<li>${esc(s.name)}, ${esc(short(s.address))} · ${trees(s.trees)}${s.rebooked ? ' <span class="chip warn">2nd visit</span>' : ""}${s.large && LG() ? ' <span class="chip out">Large tree</span>' : ""}</li>`).join("")}</ol>
-      <div class="row"><button class="btn bad" data-send ${canWrite ? "" : "disabled"}>Send run &amp; copy driver link</button><button class="btn ghost" data-rebuild>Rebuild</button><button class="btn ghost" data-cancelpv>Cancel</button></div>
-      <div class="hint">Sending marks these stops as on the road, emails the driver link to the team and copies the link so you can paste it into a text.</div></div>`
-      : `<div class="empty">Nothing left that fits ${preview.capacity} trees.</div>`; }
+    const capNow = Math.max(1, Math.min(60, parseInt($("#cap")?.value, 10) || preview.capacity)), over = tr > capNow;
+    // addresses to add: search matches, else the nearest to the run so far
+    const q = String(view.pvq || "").trim().toLowerCase(), cen = list.length ? { lat: list.reduce((a, s) => a + +s.lat, 0) / list.length, lon: list.reduce((a, s) => a + +s.lon, 0) / list.length } : null;
+    const cands = q ? queue.filter(s => [s.name, s.address, s.postcode, s.area, String(s.ref)].some(v => String(v || "").toLowerCase().includes(q))).slice(0, 12)
+      : cen ? queue.filter(s => s.lat != null).map(s => ({ s, d: km(s, cen) })).sort((a, b) => a.d - b.d).slice(0, 8).map(x => x.s) : [];
+    const addRow = s => `<li style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)"><span>${esc(s.name)}, ${esc(short(s.address))}${s.postcode ? ", " + esc(s.postcode) : ""} · ${trees(s.trees)}${cen ? ` · ${km(s, cen).toFixed(1)} km` : ""}${s.rebooked ? ' <span class="chip warn">2nd visit</span>' : ""}${s.large && LG() ? ' <span class="chip out">Large tree</span>' : ""}</span><button class="btn ghost tsm" style="width:auto;flex:none" data-pvadd="${s.ref}">Add</button></li>`;
+    pv = `<div class="card"><div class="row" style="justify-content:space-between"><h2>Run ${nextN}${list.length ? " · " + esc(areaOf(list)) : ""}</h2><span class="chip ${over ? "bad" : ""}">${list.length} stops · ${tr}/${capNow} trees</span></div>
+      ${list.length ? `<ol class="list" style="padding-left:18px;margin:0">${list.map(s => `<li><span style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:2px 0"><span>${esc(s.name)}, ${esc(short(s.address))} · ${trees(s.trees)}${s.rebooked ? ' <span class="chip warn">2nd visit</span>' : ""}${s.large && LG() ? ' <span class="chip out">Large tree</span>' : ""}</span><button class="btn ghost tsm" style="width:auto;flex:none" data-pvdel="${s.ref}" title="Take this address off the run">Remove</button></span></li>`).join("")}</ol>`
+        : `<div class="empty">No addresses on this run yet. Search below and tap Add, or tap Fill the run automatically.</div>`}
+      ${over ? `<div class="hint" style="color:var(--bad)">More trees than this run's ${capNow}: remove some, or raise Trees this run.</div>` : ""}
+      <div class="row" style="flex-wrap:wrap;gap:6px"><button class="btn bad" data-send ${canWrite && list.length && list.length <= 30 ? "" : "disabled"}>Send run &amp; copy driver link</button>${tr < capNow ? `<button class="btn" data-pvfill>${list.length ? "Fill the rest automatically" : "Fill the run automatically"}</button>` : ""}${list.length > 1 ? `<button class="btn ghost" data-pvorder>Put in driving order</button>` : ""}<button class="btn ghost" data-cancelpv>Cancel</button></div>
+      <div class="hint">Sending marks these stops as on the road, emails the driver link to the team and copies the link so you can paste it into a text. The driver can add more stops near them at the end of the run.</div>
+      <h3 style="margin-top:12px">Add addresses</h3>
+      <div class="field"><label for="pv-q">Search by name, street, postcode or ref</label><input id="pv-q" type="text" autocomplete="off" value="${esc(view.pvq || "")}" placeholder="e.g. Birmingham Road, B60 2, 245"></div>
+      ${cands.length ? `<div class="hint">${q ? `Matches (${cands.length}${cands.length === 12 ? "+" : ""})` : "Nearest to this run"}</div><ul class="list" style="list-style:none;padding:0;margin:4px 0 0">${cands.map(addRow).join("")}</ul>` : `<div class="hint">${q ? "No waiting addresses match." : "Search for an address to start the run."}</div>`}</div>`; }
   const bigWait = !LG() ? 0 : [...stops.values()].filter(s => s.status === "" && s.large && !outArea(s)).reduce((a, s) => a + s.trees, 0);
   main.innerHTML = `<div class="card">
     <h2>Send the next run</h2>${bigWait ? `<div class="hint" style="margin-bottom:8px"><span class="chip out">Large trees</span> ${bigWait} waiting. Only teams that can take large trees will be given them.</div>` : ""}
@@ -440,7 +451,7 @@ function renderDispatch(main) {
     </div>
     ${team ? `<div class="hint">${esc(team.contact || "")}${team.phone ? " · " + esc(team.phone) : ""}${team.vehicle ? " · " + esc(team.vehicle) : ""}${team.large && LG() ? " · Takes large trees" : ""}<br>Agreed times: ${esc(slotText(team))}${!nowSlot(team) ? ' · <b style="color:var(--bad)">Outside agreed times</b>' : ""}${team.notes ? `<br>Note: ${esc(team.notes)}` : ""}</div>` : `<div class="hint">${teams.size ? "Teams available now are listed first. Teams outside their agreed times are listed below them." : "No teams yet. Add them on the Teams tab, or ask Claude to load the volunteer list."}</div>`}
     ${officeNo() ? "" : `<div class="hint" style="color:var(--bad)">No office mobile set. Add it on the Settings tab so drivers know who to call.</div>`}
-    <div class="row"><button class="btn" data-build ${canWrite && team ? "" : "disabled"}>Build run</button>${team ? "" : '<span class="hint">Choose a team first.</span>'}<span class="hint">${queue.length} addresses waiting (${qTrees} trees)${rb ? `, ${rb} rebooked` : ""}</span></div>
+    <div class="row"><button class="btn" data-build ${canWrite && team ? "" : "disabled"}>Build run automatically</button><button class="btn ghost" data-pvpick ${canWrite && team ? "" : "disabled"}>Choose addresses myself</button>${team ? "" : '<span class="hint">Choose a team first.</span>'}<span class="hint">${queue.length} addresses waiting (${qTrees} trees)${rb ? `, ${rb} rebooked` : ""}</span></div>
   </div>
   ${pv}
   <h3>On the road (${out.length})</h3>
@@ -576,6 +587,8 @@ function renderAddresses(main) {
    <div class="field"><label for="addr-q">Search name, address, postcode or phone</label><input id="addr-q" type="text" value="${esc(q)}" placeholder="e.g. Hill Lane or B60 3"></div>
    <div class="hint">${({ todo: "Waiting or on the road.", iss: "Missed, or out of area: handle them on Needs attention.", done: "Collected, or closed." })[asub]} ${q ? `${hits.length} match${hits.length === 1 ? "" : "es"} here${other ? ` · ${other} more in the other tabs` : ""}` : hits.length > 40 ? "Showing the first 40. Search to find others." : ""}${q && hits.length > 40 ? " · showing the first 40" : ""}</div></div>
   <div class="list" style="margin-top:10px">${hits.slice(0, 40).map(s => `<div class="miss"><div class="top"><b>${esc(s.name)} · ${trees(s.trees)}</b>${s.large && LG() ? ' <span class="chip out">Large tree</span>' : ""}${statusChip(s)}</div><div>${esc(short(s.address))}, ${esc(s.postcode)}</div><div class="hint">#${s.ref} · ${s.phone ? "Tel " + esc(s.phone) : "No phone"} · Email: ${esc(s.email || "none")} · ${esc(s.where)}${s.added ? " · added by office" : ""}</div><div class="steps"><button class="btn ghost" data-edit="${s.ref}" ${canWrite && s.status !== "out" ? "" : "disabled"}>${s.status === "out" ? "On a run · can't edit" : "Edit"}</button></div></div>`).join("") || `<div class="empty">No addresses match.</div>`}</div>`; }
+document.addEventListener("input", e => { if (e.target.id === "pv-q") { view.pvq = e.target.value; clearTimeout(renderDispatch.t);
+  renderDispatch.t = setTimeout(() => { const pos = e.target.selectionStart; render(); const el = $("#pv-q"); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (x) { } } }, 250); return; } });
 document.addEventListener("input", e => { if (e.target.id === "addr-q") { view.q = e.target.value; clearTimeout(renderAddresses.t);
   renderAddresses.t = setTimeout(() => { const pos = e.target.selectionStart; render(); const el = $("#addr-q"); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (x) { } } }, 250); } });
 // Add or edit a collection (address, trees, contact, paid). The postcode sets the pin and the area check.
@@ -889,10 +902,16 @@ const ACT = {
     const r = await call("office_run_preview", { p_team: teamId, p_cap: cap }); if (!r || r.error) { if (r) toast("Couldn't build a run. Try again."); return; }
     preview = { teamId, capacity: r.capacity, refs: r.refs || [] }; render(); },
   async rebuild() { return ACT.build(); },
+  async pvpick() { const teamId = $("#team-sel")?.value, t = teams.get(teamId); if (!t) { toast("Choose a team first"); return; }
+    preview = { teamId, capacity: Math.max(1, Math.min(60, parseInt($("#cap")?.value, 10) || t.capacity)), refs: [] }; view.pvq = ""; render(); $("#pv-q")?.focus(); },
+  async pvadd(b, d) { if (!preview) return; const ref = +d.pvadd; if (!preview.refs.includes(ref)) preview.refs.push(ref); render(); },
+  async pvdel(b, d) { if (!preview) return; preview.refs = preview.refs.filter(r => r !== +d.pvdel); render(); },
+  async pvfill() { return pvServer(true); },
+  async pvorder() { return pvServer(false); },
   async cancelpv() { preview = null; render(); },
   async send() { const t = teams.get(preview?.teamId); if (!t || !preview.refs.length) return;
     const r = await call("office_run_send", { p_team: t.id, p_cap: preview.capacity, p_refs: preview.refs }); if (!r) return;
-    if (r.error) { if (r.error === "taken") { toast("Someone else took some of these stops. Rebuilding."); return ACT.build(); } toast(r.error === "team_busy" ? `${t.name} already has a run out` : "Couldn't send the run. Try again."); return; }
+    if (r.error) { if (r.error === "taken") { await pvServer(false); toast("Some of these addresses went to another team or were collected, so they've come off. Check the run and send again."); return; } toast(r.error === "team_busy" ? `${t.name} already has a run out` : "Couldn't send the run. Try again."); return; }
     const run = { id: r.id, n: r.n, token: r.token, teamId: t.id, team: t.name, refs: preview.refs, trees: r.trees, state: "out" };
     runs.set(r.id, { ...run, sentAt: nowISO() }); for (const ref of preview.refs) { const x = stops.get(ref); if (x) { x.status = "out"; x.run = r.id; } }
     const ok = await copyText(driverLink(run));
@@ -1004,6 +1023,13 @@ const ACT = {
     if (await patch("settings/main", { areaCore: c, areaLink: l, areaMax: m })) toast(`Collection area saved: ${c} km, then ${l} km to the next booking, up to ${m} km`); },
   async saveoffice() { const v = $("#office-phone").value.trim().slice(0, 30); if (await patch("settings/main", { officePhone: v })) toast(v ? `Office mobile set to ${v}` : "Office mobile removed"); },
 };
+// office run built by hand: fill the rest of the load (fill) or just put it in driving order
+async function pvServer(fill) { if (!preview) return; const t = teams.get(preview.teamId); if (!t) return;
+  const cap = Math.max(1, Math.min(60, parseInt($("#cap")?.value, 10) || preview.capacity));
+  const r = await call("office_run_fill", { p_team: t.id, p_cap: cap, p_refs: preview.refs, p_fill: fill }); if (!r || r.error) { if (r) toast("Couldn't do that. Try again."); return; }
+  const added = (r.refs || []).length - preview.refs.length + (r.gone || []).length;
+  preview = { ...preview, capacity: r.capacity, refs: r.refs || [] }; render();
+  toast((r.gone || []).length ? `${r.gone.length} address${r.gone.length === 1 ? " has" : "es have"} gone to another team or been collected, so came off` : fill ? (added > 0 ? `Added ${added} nearby address${added === 1 ? "" : "es"}` : "Nothing else nearby fits") : "Put in driving order"); }
 async function startAnswer(id, ok) { const t = teams.get(id); if (!t) return; const now = nowISO();
   if (await patch("teams/" + t.id, ok ? { startApproved: true, startApprovedAt: now, startRequest: { ...(t.startRequest || {}), status: "approved", by: me || "", decidedAt: now } } : { startApproved: false, startRequest: { ...(t.startRequest || {}), status: "declined", by: me || "", decidedAt: now } }))
     toast(ok ? `${t.name} can start one run now` : `${t.name} told to wait for their time`); }
