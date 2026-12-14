@@ -357,7 +357,7 @@ function render() {
   if (!stops.size && !["teams", "settings", "help"].includes(view.tab)) { main.innerHTML = `<div class="empty">No addresses loaded yet. Jon's collection list will appear here once it's loaded.</div>`; return; }
   ({ runs: renderRuns, map: renderMap, misses: renderMisses, addresses: renderAddresses, teams: renderTeams, settings: renderSettings, help: renderHelp }[view.tab] || renderRuns)(main); }
 function phaseChip(r) {
-  const tags = (r.mode === "live" ? ' <span class="chip">Team link</span>' : "") + (r.vanFull ? ' <span class="chip">Van full</span>' : "") + (r.auto ? ' <span class="chip">Driver asked</span>' : "") + ((r.extras || []).length ? ` <span class="chip">+${r.extras.reduce((a, x) => a + (x.refs || []).length, 0)} extra</span>` : "");
+  const tags = (r.mode === "live" ? ' <span class="chip">Team link</span>' : ' <span class="chip">Manual run</span>') + (r.vanFull ? ' <span class="chip">Van full</span>' : "") + (r.auto ? ' <span class="chip">Driver asked</span>' : "") + ((r.extras || []).length ? ` <span class="chip">+${r.extras.reduce((a, x) => a + (x.refs || []).length, 0)} extra</span>` : "");
   if (r.state === "out") return tags;
   const nx = r.nextRun && runs.get(r.nextRun);
   return (r.doneAt ? '<span class="chip done">Done for the day</span>' : nx ? `<span class="chip done">Took run ${nx.n}</span>` : r.unloadedAt ? '<span class="chip warn">Unloaded · driver choosing</span>' : r.arrivedAt ? `<span class="chip warn">Unloading${dpTag(r)}</span>` : r.returningAt ? `<span class="chip out">Returning to unload${dpTag(r)}</span>` : "") + tags; }
@@ -379,13 +379,27 @@ function runRow(r) {
   return `<button class="runrow" data-run="${esc(r.id)}"><span class="no"><small>Run No</small>${r.n}</span><span class="meta"><b>${esc(r.team)}</b><br><span class="det">${esc(whoRun(r))}</span><br><span class="det">${esc(areaOf(list))} · ${list.length} stops · ${treesTxt(r, list)} · sent ${tm(r.sentAt)}</span></span>${st}</button>`; }
 function renderRuns(main) {
   if (view.run && runs.has(view.run)) return renderRun(main, runs.get(view.run));
-  const sub = ["live", "ret", "unl", "done", "off"].includes(view.sub) ? view.sub : "live";
+  const sub = ["live", "idle", "ret", "unl", "done", "off"].includes(view.sub) ? view.sub : "live";
   const all = [...runs.values()], by = k => all.filter(r => runPhase(r) === k).sort((a, b) => k === "done" || k === "off" ? b.n - a.n : a.n - b.n);
-  const g = { live: by("live"), ret: by("ret"), unl: by("unl"), done: by("done"), off: by("off") }, list = g[sub];
-  const empty = { live: "No teams on the road.", ret: "No teams heading back to unload.", unl: "No teams unloading.", done: "No completed runs yet.", off: "No teams have logged off yet." };
-  main.innerHTML = `<div class="subtabs" role="tablist"><button data-sub="live" aria-pressed="${sub === "live"}">On road (${g.live.length})</button><button data-sub="ret" aria-pressed="${sub === "ret"}">Returning to unload (${g.ret.length})</button><button data-sub="unl" aria-pressed="${sub === "unl"}">Unloading (${g.unl.length})</button><button data-sub="done" aria-pressed="${sub === "done"}">Completed Runs (${g.done.length})</button><button data-sub="off" aria-pressed="${sub === "off"}">Logged off (${g.off.length})</button></div>
+  const g = { live: by("live"), ret: by("ret"), unl: by("unl"), done: by("done"), off: by("off") };
+  // every team shows somewhere: teams with nothing on the road, returning or unloading are "Not on a run", or Logged off
+  const T = ms => ms ? +new Date(ms) : 0, idle = [], offT = [];
+  for (const t of [...teams.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)))) {
+    const mine = all.filter(r => r.teamId === t.id).sort((a, b) => (b.n || 0) - (a.n || 0)), last = mine[0];
+    if (mine.some(r => ["live", "ret", "unl"].includes(runPhase(r)))) continue;
+    if (last && runPhase(last) === "off") continue;   // already listed under Logged off by its run
+    const offAt = T(t.loggedOffAt), lastAt = last ? Math.max(T(last.sentAt), T(last.unloadedAt), T(last.doneAt), T(last.officeClosedAt)) : 0;
+    (offAt && offAt >= lastAt ? offT : idle).push({ t, last, offAt }); }
+  const teamRow = ({ t, last, offAt }) => { const no = teamNo(t), note = offAt && (!last || offAt >= T(last.sentAt)) ? `Logged off ${tm(t.loggedOffAt)}` : last ? `Last run ${last.n} finished ${tm(last.doneAt || last.unloadedAt || last.officeClosedAt || last.backAt || last.sentAt)} · not on a run now` : "Not started a run yet";
+    const inner = `<span class="no"><small>Team</small>${no}</span><span class="meta"><b>${esc(t.name)}</b><br><span class="det">${esc([t.contact, t.phone].filter(Boolean).join(" · "))}</span><br><span class="det">${esc(note)}</span></span><span>${t.paused ? '<span class="chip bad">Paused</span>' : ""}</span>`;
+    return last ? `<button class="runrow" data-run="${esc(last.id)}">${inner}</button>` : `<div class="runrow" style="cursor:default">${inner}</div>`; };
+  const cnt = { live: g.live.length, idle: idle.length, ret: g.ret.length, unl: g.unl.length, done: g.done.length, off: g.off.length + offT.length };
+  const rows = sub === "idle" ? idle.map(teamRow) : sub === "off" ? [...g.off.map(runRow), ...offT.map(teamRow)] : g[sub].map(runRow);
+  const empty = { live: "No teams on the road.", idle: "Every team is on a run, returning, unloading or logged off.", ret: "No teams heading back to unload.", unl: "No teams unloading.", done: "No completed runs yet.", off: "No teams have logged off yet." };
+  main.innerHTML = `<div class="subtabs" role="tablist"><button data-sub="live" aria-pressed="${sub === "live"}">On road (${cnt.live})</button><button data-sub="idle" aria-pressed="${sub === "idle"}">Not on a run (${cnt.idle})</button><button data-sub="ret" aria-pressed="${sub === "ret"}">Returning to unload (${cnt.ret})</button><button data-sub="unl" aria-pressed="${sub === "unl"}">Unloading (${cnt.unl})</button><button data-sub="done" aria-pressed="${sub === "done"}">Completed Runs (${cnt.done})</button><button data-sub="off" aria-pressed="${sub === "off"}">Logged off (${cnt.off})</button></div>
   ${leagueCard()}
-  ${list.length ? `<div class="list">${list.map(runRow).join("")}</div>` : `<div class="empty">${empty[sub]}</div>`}`; }
+  ${sub === "idle" && idle.length ? `<div class="hint" style="margin-bottom:6px">Teams with nothing on the road. Send one a run from <b>Addresses › Build a manual run</b>, or they start one from their team link.</div>` : ""}
+  ${rows.length ? `<div class="list">${rows.join("")}</div>` : `<div class="empty">${empty[sub]}</div>`}`; }
 function leagueCard() {
   const rows = planActuals().teamRows.filter(t => t.trees > 0).slice(0, 5);
   if (!rows.length) return `<details class="card" style="margin:8px 0"><summary style="font-weight:700;cursor:pointer">Team league · top 5</summary><div class="hint" style="margin-top:6px">Fills in once teams start collecting on the collection days (${esc(evRange())}). Office only: teams don't see it.</div></details>`;
