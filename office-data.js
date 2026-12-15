@@ -8,6 +8,11 @@
   function signIn() { return new Promise(resolve => {
     const box = document.getElementById("signin"), msg = document.getElementById("si-msg");
     let done = false;
+    // a sign-in link that failed (already used, expired, or replaced by a newer one) comes back with an error in the address
+    const hp = new URLSearchParams((location.hash || "").replace(/^#/, ""));
+    if (hp.get("error") || hp.get("error_code")) {
+      msg.innerHTML = '<b style="color:var(--bad)">That sign-in link didn\'t work: it has expired or was already used.</b> Enter your email and tap Send sign-in link again, then open only the newest email. Each new request cancels the links in older emails.';
+      history.replaceState(null, "", location.pathname + location.search); }
     async function check() {
       const { data } = await sb.auth.getSession();
       if (!data.session) { box.hidden = false; return; }
@@ -18,7 +23,7 @@
     document.getElementById("si-go").onclick = async () => {
       const email = document.getElementById("si-email").value.trim(); if (!email) { msg.textContent = "Enter your email"; return; }
       const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.href.split("#")[0], shouldCreateUser: true } });
-      msg.textContent = error ? ("Couldn't send: " + error.message) : "Check your email and tap the link. You can close this tab.";
+      msg.textContent = error ? ("Couldn't send: " + error.message) : "Check your email and tap the link in the newest email (the first time it says Confirm your signup). Sending again cancels the earlier link. You can close this tab.";
     };
     sb.auth.onAuthStateChange(ev => { if (ev === "SIGNED_IN") check(); });
     check();
