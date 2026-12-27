@@ -92,9 +92,11 @@ const addrNew = s => !!s.addrChangedAt && !s.addrAckAt;
 const startReqs = () => [...teams.values()].filter(t => t.startRequest && t.startRequest.status === "pending");
 const fastRuns = () => [...runs.values()].filter(r => r.tooFast && !r.tooFastReviewedAt).sort((a, b) => a.n - b.n);
 const newSignups = () => [...signups.values()].filter(s => s.status === "new").sort((a, b) => String(a.submittedAt).localeCompare(String(b.submittedAt)));
-function treeTally() { const t = { collected: 0, outstanding: 0, onRoad: 0, missed: 0, closed: 0, total: 0 };
+// why a tree was closed: 2nd miss (no reason stored), the customer's choice, or the office (removed, too big, out of area)
+const closedKind = s => !s.closedReason ? "closed2" : /^Refund|not needed|donation|refund requested/i.test(s.closedReason) ? "closedCust" : "closedOffice";
+function treeTally() { const t = { collected: 0, outstanding: 0, onRoad: 0, missed: 0, closed: 0, closed2: 0, closedCust: 0, closedOffice: 0, total: 0 };
   for (const s of stops.values()) { t.total += s.trees;
-    if (s.status === "Collected") t.collected += s.trees; else if (s.status === "Missed") t.missed += s.trees; else if (s.status === "Closed") t.closed += s.trees;
+    if (s.status === "Collected") t.collected += s.trees; else if (s.status === "Missed") t.missed += s.trees; else if (s.status === "Closed") { t.closed += s.trees; t[closedKind(s)] += s.trees; }
     else if (outArea(s)) { t.outArea = (t.outArea || 0) + s.trees; t.outAreaN = (t.outAreaN || 0) + 1; }
     else { t.outstanding += s.trees; if (s.status === "out") t.onRoad += s.trees; } }
   return t; }
@@ -106,7 +108,7 @@ function renderTally() {
     <div class="tile c"><span>Collected</span><b>${t.collected}</b><small>of ${t.total} trees</small></div>
     <div class="tile r"><span>On the road</span><b>${out.length}</b><small>team${out.length === 1 ? "" : "s"} out · ${ob} on board · ${t.onRoad} to collect</small></div>
     <div class="tile o"><span>Outstanding</span><b>${t.outstanding - t.onRoad}</b><small>${t.outAreaN ? `<span class="oa">+${t.outAreaN} out of area</span>` : "waiting for a run"}</small></div>
-    <div class="tile m"><span>Missed</span><b>${t.missed}</b><small>${t.closed ? `${t.closed} closed after 2nd try` : "waiting on customer"}</small></div></div>
+    <div class="tile m"><span>Missed</span><b>${t.missed}</b><small>${t.closed ? [[t.closed2, "closed after 2nd try"], [t.closedCust, "not needed, refunded or donated"], [t.closedOffice, "closed by the office"]].filter(x => x[0]).map(x => x.join(" ")).join("<br>") : "waiting on customer"}</small></div></div>
     <div class="pbar" aria-hidden="true"><i style="width:${w(t.collected)}%;background:var(--ok)"></i><i style="width:${w(t.onRoad)}%;background:var(--yellow)"></i><i style="width:${w(t.missed + t.closed)}%;background:var(--bad)"></i></div>`; }
 function missCount() { let n = 0; for (const s of stops.values()) if (s.status === "Missed" || outArea(s) || tooBig(s) || refundDue(s) || addrNew(s)) n++; return n + startReqs().length + fastRuns().length; }
 function renderTabs() { const m = missCount(), ns = newSignups().length;
@@ -490,10 +492,17 @@ function loadLeaflet() { if (window.L) return Promise.resolve(); if (leafletLoad
 async function fetchPositions(force) { if (!force && Date.now() - mapPosAt < 25000) return; mapPosAt = Date.now();
   const { data, error } = await D.sb.from("team_pos").select("team_id,lat,lon,acc,at,run_id"); if (!error) { mapPos = data || []; if (view.tab === "map") drawMap(); } }
 setInterval(() => { if (view.tab === "map") fetchPositions(true); }, 30000);
-function teamWhere(t, r) { const p = mapPos.find(x => x.team_id === t.id); if (p) return { lat: p.lat, lon: p.lon, at: p.at, how: "phone" };
-  if (!r) return null; const done = (r.refs || []).map(x => stops.get(x)).filter(s => s && s.run === r.id && (s.status === "Collected" || s.status === "Missed") && s.lat != null);
-  const last = done.sort((a, b) => new Date(b.collectedAt || b.missedAt || 0) - new Date(a.collectedAt || a.missedAt || 0))[0]; if (last) return { lat: last.lat, lon: last.lon, at: last.collectedAt || last.missedAt, how: "last job" };
-  return null; }
+// Where a team is: the newest of their phone's position, the last address they marked and the drop-off they last arrived at.
+// With location off on the phone, that means the last address. Before a first job it's the drop-off the run starts from.
+function teamWhere(t, r) { let w = null; const see = (o, at, how) => { if (o && o.lat != null && o.lon != null && at && (!w || new Date(at) > new Date(w.at))) w = { lat: +o.lat, lon: +o.lon, at, how }; };
+  const p = mapPos.find(x => x.team_id === t.id); see(p, p && p.at, "phone");
+  const mine = new Set(); for (const x of runs.values()) if (x.teamId === t.id) { mine.add(x.id); see(x.dropPoint, x.arrivedAt, "drop"); }
+  for (const s of stops.values()) {
+    if (mine.has(s.run) && (s.status === "Collected" || s.status === "Missed")) see(s, s.collectedAt || s.missedAt, "job");
+    else if (mine.has(s.skippedRun) && s.skipReason !== "Van full") see(s, s.skippedAt, "job"); }   // van full puts back stops they never went to
+  if (!w && r && r.state === "out") see(runDrop(r), r.sentAt, "start");
+  return w; }
+const WHERE_HOW = { phone: "by phone", job: "at last address", drop: "at the drop-off", start: "starting from the drop-off" };
 function drawMap() { if (!MAP || !window.L) return; mapLayers.clearLayers();
   for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; L.polyline([[HQ.lat, HQ.lon], [HQ.lat + Math.cos(a) * AREA.max / 111, HQ.lon + Math.sin(a) * AREA.max / (111.32 * Math.cos(52.35 * Math.PI / 180))]], { color: "#888", weight: 1, opacity: .35, dashArray: "4 6", interactive: false }).addTo(mapLayers); }
   for (const c of areaCentres()) for (const r of [AREA.core, AREA.max]) L.circle([+c.lat, +c.lon], { radius: r * 1000, color: "#7b1fa2", weight: 1.5, opacity: r === AREA.core ? .6 : .35, fill: false, dashArray: "6 6", interactive: false }).addTo(mapLayers);
@@ -517,12 +526,12 @@ function drawMap() { if (!MAP || !window.L) return; mapLayers.clearLayers();
     const fresh = w.at && Date.now() - new Date(w.at) < 15 * 60e3;
     const icon = L.divIcon({ className: "", html: big ? `<div style="background:${r ? "#1d2b36" : "#6b7680"};color:#fff;font:700 12px/1.2 system-ui,sans-serif;padding:3px 7px;border-radius:999px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.4);opacity:${fresh ? 1 : .6};transform:translate(-50%,-50%);display:inline-block">${teamNo(t)} · ${esc(t.name)}</div>`
       : `<div style="background:${r ? "#1d2b36" : "#6b7680"};color:#fff;font:700 11px/20px system-ui,sans-serif;width:22px;height:22px;text-align:center;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4);opacity:${fresh ? 1 : .6};transform:translate(-50%,-50%)">${teamNo(t)}</div>` });
-    L.marker([w.lat, w.lon], { icon }).bindTooltip(`${teamNo(t)} · ${esc(t.name)} · ${r ? `run ${r.n}` : "not on a run"} · last seen ${w.at ? ago(w.at) : ""} (${w.how === "phone" ? "phone" : "last job"})`).addTo(mapLayers); } }
+    L.marker([w.lat, w.lon], { icon }).bindTooltip(`${teamNo(t)} · ${esc(t.name)} · ${r ? `run ${r.n}` : "not on a run"} · last seen ${w.at ? ago(w.at) : ""} (${WHERE_HOW[w.how]})`).addTo(mapLayers); } }
 async function renderMap(main) {
   const live = [...runs.values()].filter(r => r.state === "out").sort((a, b) => a.n - b.n);
   main.innerHTML = `<div id="mapwrap" style="height:min(70vh,620px);border-radius:12px;overflow:hidden;border:1px solid var(--line);background:var(--surface)"><div class="empty" id="mapload">Loading map…</div></div>
    <div class="hint" style="margin:6px 0 10px"><b style="color:#1565c0">Blue flags</b>: drop-off points (grey = switched off). <b>Dark numbered circles</b>: teams on a run; <b style="color:#6b7680">grey circles</b>: teams between runs, at their last known place until they log off (faded if not seen for 15 minutes). <b style="color:#c62828">Red</b>: trees still to collect (bigger red with a dark ring = a team is on the way${LG() ? "; thicker ring = large tree" : ""}). <b style="color:#1e8e3e">Green</b>: trees collected. <b style="color:#7b1fa2">Purple</b>: out of area, not given to teams until the office authorises them on Needs attention. Inside the inner dashed circles (${AREA.core} km of any drop-off) everything is collected; out to the outer circles (${AREA.max} km) an address is collected if another booking is within ${AREA.link} km. Team numbers also show in On the road. Zoom right in to see names on the map, or hover over a marker. Positions come from team phones when they allow it, otherwise their last job, and refresh every 30 seconds.</div>
-   <h3>On the road (${live.length})</h3>${live.length ? `<div class="list">${live.map(r => { const t = teams.get(r.teamId) || {}; const w = teamWhere(t, r); const cur = (r.refs || []).map(x => stops.get(x)).find(s => s && s.run === r.id && s.status === "out"); return `<div class="miss"><div class="top"><b>${t.id ? `${teamNo(t)} - ` : ""}${esc(r.team)} · run ${r.n}</b>${phaseChip(r)}</div><div class="hint">${cur ? `Now: ${esc(short(cur.address))}, ${esc(cur.postcode)}` : "No job right now"}${w ? ` · seen ${w.how === "phone" ? "by phone" : "at last job"} ${w.at ? ago(w.at) : ""}` : ""}</div></div>`; }).join("")}</div>` : `<div class="empty">No teams on the road.</div>`}`;
+   <h3>On the road (${live.length})</h3>${live.length ? `<div class="list">${live.map(r => { const t = teams.get(r.teamId) || {}; const w = teamWhere(t, r); const cur = (r.refs || []).map(x => stops.get(x)).find(s => s && s.run === r.id && s.status === "out"); return `<div class="miss"><div class="top"><b>${t.id ? `${teamNo(t)} - ` : ""}${esc(r.team)} · run ${r.n}</b>${phaseChip(r)}</div><div class="hint">${cur ? `Now: ${esc(short(cur.address))}, ${esc(cur.postcode)}` : "No job right now"}${w ? ` · seen ${WHERE_HOW[w.how]} ${w.at ? ago(w.at) : ""}` : ""}</div></div>`; }).join("")}</div>` : `<div class="empty">No teams on the road.</div>`}`;
   try { await loadLeaflet(); } catch (e) { const ml = document.getElementById("mapload"); if (ml) ml.textContent = "Couldn't load the map. Check the internet connection."; return; }
   if (!mapEl) { mapEl = document.createElement("div"); mapEl.style.cssText = "width:100%;height:100%"; }
   const wrap = document.getElementById("mapwrap"); if (!wrap) return; wrap.innerHTML = ""; wrap.appendChild(mapEl);

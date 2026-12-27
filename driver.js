@@ -99,7 +99,7 @@
     const { data: res, error } = await sb.rpc("driver_set", { p_token: token, p_ref: +ref, p_status: v, p_reason: why, p_from: s.status === "Skipped" ? "Skipped" : s.status || "out" });
     busy = false; if (error || res?.error) { saveErr(error, res); await load(); return; }
     s.status = v; s.skipReason = why; s.photo = false; if (why === "Tree too big") s.large = true; render();
-    toast(v === "out" ? "Undone" : v === "Collected" ? "Marked collected" : v === "Skipped" ? "Not collected: back on the to-do list" : why === "Can't find address" ? "Sent to the office to check" : "Marked not collected", 2200);
+    toast(v === "out" ? "Undone" : v === "Collected" ? "Marked collected" : v === "Skipped" ? "Not collected: back on the to-do list" : String(why || "").startsWith("Can't find") ? "Sent to the office to check" : "Marked not collected", 2200);
     if (v === "Missed" || why === "Tree too big") { await photoStep(sb, token, s, v === "Missed" ? (String(why || "").startsWith("Can't find") ? "cf" : "missed") : "toobig"); render(); }
     if (why === "Van full") { busy = true; const { data: r2, error: e2 } = await sb.rpc("driver_vanfull", { p_token: token }); busy = false;
       if (e2 || r2?.error) toast("Couldn't start the return. Tap Returning to unload when you're done.", 2200); else toast("Drive safely", 2200); window.scrollTo(0, 0); }
