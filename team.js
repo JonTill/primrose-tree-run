@@ -2,7 +2,7 @@
    Start a run, get one collection at a time (two held), mark each, Van full / Head back, unload, repeat. */
 (function () {
   const { $, esc, short, toast, client, EV, setEV, evYear, evRange, fmtD, addD, pcLookup } = TR;
-  const { modal, ask, confirmAct, notWhy, photoStep, dropPick, dpOf, otherDrops, totLine, telLink, navUrl, callBtn, markErr } = FIELD;
+  const { modal, ask, confirmAct, notWhy, photoStep, dpOf, otherDrops, totLine, telLink, navUrl, callBtn, markErr } = FIELD;
   const sb = client();
   const teamToken = (location.hash || "").replace(/^#/, "").trim();
   window.addEventListener("hashchange", () => location.reload());
@@ -76,7 +76,7 @@
     if (r.state === "out" && r.mode === "live") return "live";
     if (r.state === "out") return "office";
     if (r.doneAt) return Date.now() - new Date(r.doneAt) < 12 * 3600e3 ? "done" : "home";
-    if (r.officeClosedAt || !r.returningAt) return "home";
+    if (!r.returningAt) return "home";
     if (!r.arrivedAt && !r.unloadedAt) return "returning";
     if (!r.unloadedAt) return "unloading";
     return "choose"; }
@@ -180,8 +180,8 @@
     if (e.target.closest("[data-logoff]")) { if (!await ask("Done for the day?", "The office will see your team as logged off. You can still start another run later from the Home page.", "Done for the day")) return;
       busy = true; const res = await rpc("team_logoff", { p_token: teamToken }); busy = false;
       if (res && res.error) toast(res.error === "on_run" ? "Finish your run first" : "Couldn't save. Try again."); view = "home"; await load(); window.scrollTo(0, 0); return; }
-    const sdp = e.target.closest("button[data-chdrop],button[data-setdrop]");
-    if (sdp) { const id = sdp.dataset.setdrop || await dropPick(data.dropPoints || [], data.run && data.run.dropPoint); if (!id) return;
+    const sdp = e.target.closest("button[data-setdrop]");
+    if (sdp) { const id = sdp.dataset.setdrop;
       busy = true; const res = await rpc("driver_set_drop", { p_token: token, p_id: id }); busy = false;
       if (res && res.error) toast("Couldn't change it. Try again."); else if (res) toast(`Unloading at ${res.dropPoint.name}`); await load(); return; }
     const fu = e.target.closest("[data-full]");

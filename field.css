@@ -17,9 +17,7 @@ h1{font:900 1.5rem/1.1 var(--display);color:var(--blue);margin:8px 0 2px}
 .body{flex:1;min-width:0}.name{font-weight:700}.info{font-size:.9rem;color:var(--muted)}.info b{color:var(--fg)}
 .trees{font:900 1.5rem var(--display);text-align:right;line-height:1}.trees small{display:block;font:600 .65rem var(--body);color:var(--muted);text-transform:uppercase}
 .acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}.acts button{min-height:58px;font-size:1.08rem}
-.sel{outline:4px solid var(--blue);outline-offset:2px}.btn.bad{background:var(--bad);border-color:var(--bad);color:#fff}.btn.badl{background:transparent;border:2px solid var(--bad);color:var(--bad)}
-.cfmrow{display:grid;grid-template-columns:2fr 1fr;gap:8px;grid-column:1/-1}.cfmrow .btn{font-size:1.05rem;padding:14px}
-.xtr{font:800 1rem var(--body);padding:14px 6px;border-radius:12px;border:2px solid var(--blue);background:var(--surface);color:var(--blue);cursor:pointer}
+.btn.bad{background:var(--bad);border-color:var(--bad);color:#fff}.btn.badl{background:transparent;border:2px solid var(--bad);color:var(--bad)}
 .miss{font:800 1rem var(--body);padding:14px 6px;border-radius:12px;border:2px solid var(--bad);background:var(--surface);color:var(--bad);cursor:pointer}
 .miss.on{background:var(--bad);color:#fff}
 .got{font:800 1rem var(--body);padding:14px 6px;border-radius:12px;border:2px solid var(--green);background:var(--surface);color:var(--green);cursor:pointer}
@@ -61,7 +59,7 @@ button:disabled{opacity:.6}
 .toast{z-index:20;position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:700}
 button:focus-visible,a:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 
-body{text-transform:capitalize}button{text-transform:inherit}input,textarea,select,.nocap{text-transform:none}
+body{text-transform:capitalize}button{text-transform:inherit}input,textarea,select{text-transform:none}
 
 /* team screen */
 .job{background:var(--surface);border:2px solid var(--green);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:10px}

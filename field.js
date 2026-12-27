@@ -79,14 +79,6 @@
     inp.addEventListener("change", e => { const f = e.target.files && e.target.files[0]; if (f) fin(f); });
     m.querySelector("[data-np]").addEventListener("click", () => fin(null)); }); }
 
-  // Choose a drop-off point (nearest first when the phone gives a position)
-  function dropPick(pts, cur, title) { return new Promise(res => { const m = document.createElement("div"); m.className = "modal";
-    const km = (a, b, c, d) => { const R = 6371, x = (c - a) * Math.PI / 180, y = (d - b) * Math.PI / 180, h = Math.sin(x / 2) ** 2 + Math.cos(a * Math.PI / 180) * Math.cos(c * Math.PI / 180) * Math.sin(y / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
-    const draw = pos => { const list = pts.map(p => ({ p, d: pos ? km(pos.lat, pos.lon, +p.lat, +p.lon) : null })); if (pos) list.sort((a, b) => a.d - b.d);
-      m.innerHTML = `<div class="box" role="dialog" aria-modal="true"><h2>${esc(title || "Where are you unloading?")}</h2>${list.map(({ p, d }) => `<button class="btn ${cur && cur.id === p.id ? "" : "ghost"}" data-dp="${esc(p.id)}" style="text-align:left"><b>${esc(p.name)}</b>${d != null ? ` · ${d.toFixed(1)} km` : ""}<br><span style="font-weight:400;font-size:.9rem">${esc(p.address || "")}${p.postcode ? ", " + esc(p.postcode) : ""}${p.hours ? " · " + esc(p.hours) : ""}</span></button>`).join("")}<button class="btn ghost" data-dp="">Cancel</button></div>`; };
-    draw(null); if (navigator.geolocation) navigator.geolocation.getCurrentPosition(g => { if (m.isConnected) draw({ lat: g.coords.latitude, lon: g.coords.longitude }); }, () => { }, { timeout: 6000, maximumAge: 300000 });
-    m.addEventListener("click", e => { const x = e.target.closest("[data-dp]"); if (!x) return; m.remove(); res(x.dataset.dp || null); }); document.body.appendChild(m); }); }
-
   // The run's drop-off point (or the main one, or HQ), with a one-line address
   function dpOf(r, dropPoints) { const p = (r && r.dropPoint) || (dropPoints || [])[0] || HQ; return { ...p, full: `${p.address || ""}${p.postcode ? ", " + p.postcode : ""}` }; }
   // The other drop-off points, nearest to this one first
@@ -106,5 +98,5 @@
     : e === "not_found" ? (team ? "This run has finished. Updating your screen." : "This run has been completed.")
     : e === "too_fast" ? "Too quick: mark each collection when you're at the house. Try again in a few seconds." : "Couldn't save.";
 
-  W.FIELD = { modal, ask, confirmAct, notWhy, cfNote, shrink, photoStep, dropPick, dpOf, otherDrops, totLine, telLink, navUrl, callBtn, markErr };
+  W.FIELD = { modal, ask, confirmAct, notWhy, cfNote, shrink, photoStep, dpOf, otherDrops, totLine, telLink, navUrl, callBtn, markErr };
 })(window);

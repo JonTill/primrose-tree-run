@@ -11,7 +11,6 @@ const HQ_DROP = { id: "hq", name: "Primrose HQ", address: "Primrose Hospice, St 
 const AUTH_KM = 35;   // the office can authorise an out-of-area address up to this far
 const TABS = [["runs", "Teams Status"], ["map", "Map"], ["misses", "Needs attention"], ["addresses", "Addresses"], ["teams", "Teams"], ["settings", "Settings"], ["help", "Help"]];
 const VEHICLES = ["4x4 & trailer", "Pickup truck", "Small van", "Transit van", "Large van / Luton", "Primrose provided vehicle", "Other"];
-const MAILTO = D.cfg.emailMode === "mailto";   // emails open in the user's own email program instead of being sent by the page
 const MAIL_TOAST = "Email marked as sent";
 const BASE_URL = location.href.split("#")[0].replace(/[^/]*$/, "");
 const DRIVER_URL = BASE_URL + "driver.html", TEAM_URL = BASE_URL + "team.html", SIGNUP_URL = BASE_URL + "signup.html";
@@ -152,8 +151,8 @@ function dropList() { const dp = (settings.dropPoints || []).filter(p => p.id !=
 function mainDropId() { const dp = (settings.dropPoints || []).filter(p => p.id !== "hq"); return dp.some(p => p.id === settings.mainDrop) ? settings.mainDrop : (dp[0] || {}).id; }
 const dpTag = r => r.dropPoint && dropList().length > 1 ? ` → ${esc(r.dropPoint.name)}` : "";
 function dropStats() { const st = {}, today = new Date().toDateString();
-  for (const r of runs.values()) { if (!r.returningAt) continue; const id = r.dropPoint?.id || "hq"; const tr = [...stops.values()].reduce((a, s) => a + (s.run === r.id && s.status === "Collected" ? s.trees : 0), 0);
-    const o = st[id] || (st[id] = { today: 0, all: 0, runs: 0 }); o.all += tr; o.runs++; if (new Date(r.returningAt).toDateString() === today) o.today += tr; }
+  for (const r of runs.values()) { const back = r.returningAt || r.backAt; if (r.state !== "back" || !back) continue; const id = r.dropPoint?.id || "hq"; const tr = [...stops.values()].reduce((a, s) => a + (s.run === r.id && s.status === "Collected" ? s.trees : 0), 0);
+    const o = st[id] || (st[id] = { today: 0, all: 0, runs: 0 }); o.all += tr; o.runs++; if (new Date(back).toDateString() === today) o.today += tr; }
   return st; }
 
 /* ===== postcodes ===== */
@@ -241,14 +240,6 @@ function openMail({ to = [], bcc = [], subject = "", body = "", text = "" }) {
       const k = b.dataset.mo; if (k === "owa" || k === "app") return;   // links open normally
       if (k === "x") return done(false); if (k === "ok") return done(true);
       const ok = await copy(k === "ca" ? (bc.length ? bc : to).join("; ") : k === "cs" ? subject : k === "cl" ? link : txt); toast(ok ? "Copied" : "Couldn't copy. Select the text and copy it yourself."); }); }); }
-function mailErr(e) { const c = e && e.code;
-  if (c === "server_not_connected") return "Microsoft 365 isn't connected. Ask Jon to check the Outlook connection.";
-  if (c === "tool_error") return "Outlook refused: " + (e.message || "unknown reason");
-  return "Couldn't reach Outlook. The email may or may not have gone. Check Sent Items before trying again."; }
-// send one email: in the user's own email program (mailto mode) or straight through Outlook
-async function deliver({ to, subject, body, text }) {
-  if (MAILTO) return await openMail({ to, subject, body, text });
-  try { await D.sendMail({ to, subject, body: body || text, bodyType: body ? "html" : "text" }); return true; } catch (e) { toast(mailErr(e)); return false; } }
 const footerSig = () => `<p>Thank you for supporting Primrose Hospice.</p><p>Primrose Hospice TreeCycle ${EV_YEAR}<br>Registered Charity No. 700272</p>`;
 const photoLink = k => BASE_URL + "photo.html#" + k;
 const hasPhoto = s => !!(s && s.photoAt && s.photoKind === "missed");
@@ -278,31 +269,31 @@ async function sendCustomerEmail(s, kind) {
   if (!s.email) { toast(`No email address for ${s.name}`); return false; }
   if (!await ensurePhotoKey(s, kind)) { toast("Couldn't set up the customer link. Try again."); return false; }
   const m = demoMail({ to: [s.email], ...emailBodies(s, kind) }); if (!m) return false;
-  return await deliver(m); }
+  return await openMail(m); }
 function runEmail(r) {
   const t = teams.get(r.teamId) || {}, list = runStops(r), link = driverLink(r), off = officeNo();
   const lines = [`Hello ${t.contact || r.team},`, "", `Here is your run for the Primrose Hospice Christmas tree collection: Run ${r.n}, ${list.length} stops, ${r.trees} trees.`, "", "Open your run on your phone (keep this link handy):", link, "", `The app gives you each stop in order and, when you've finished, tells you where to unload.`, ...(off ? ["", `Any problems, call the office on ${off}.`] : []), "", "Thank you for helping Primrose Hospice."];
-  return { subject: `Primrose Hospice tree collection - Run ${r.n} - your driver link`, text: lines.join("\n"), body: lines.map(l => l === link ? `<p><a href="${esc(link)}"><b>Open your run</b></a><br>${esc(link)}</p>` : l ? `<p>${esc(l)}</p>` : "").join("") }; }
+  return { subject: `Primrose Hospice tree collection - Run ${r.n} - your driver link`, text: lines.join("\n") }; }
 async function emailRun(r) {
   const t = teams.get(r.teamId) || {};
   if (!t.email) { toast(`No email address for ${r.team}`); return false; }
   if (!driverLink(r)) { toast("This run has no driver link"); return false; }
-  const em = runEmail(r), m = demoMail({ to: [t.email], subject: em.subject, body: MAILTO ? "" : em.body, text: em.text }); if (!m) return false;
-  if (!await deliver(m)) return false;
-  await patch("runs/" + r.id, { emailedAt: nowISO(), emailedTo: t.email }); if (MAILTO) toast(MAIL_TOAST); return true; }
+  const em = runEmail(r), m = demoMail({ to: [t.email], subject: em.subject, text: em.text }); if (!m) return false;
+  if (!await openMail(m)) return false;
+  await patch("runs/" + r.id, { emailedAt: nowISO(), emailedTo: t.email }); toast(MAIL_TOAST); return true; }
 function teamLinkEmail(t) { const link = teamLink(t), off = officeNo();
   const lines = [`Hello ${t.contact || t.name},`, "", `Thank you for helping with Primrose Hospice TreeCycle ${EV_YEAR}. Here is your team's link for the collection days (${evRange(true)}):`, "", link, "",
     "Open it on your phone and keep it handy: it works on every collection day. Tap Let's go get some trees! and you'll get one collection at a time until your vehicle is full. Mark each one Collected or Not collected and the next appears.",
     "When the vehicle's full, tap Van full and the app shows you where to unload.", "If two of you have phones, both can open the link and use it the same way: whatever one phone marks shows on the other.",
     ...(off ? ["", `Any problems, call the office on ${off}.`] : []), "", "Thank you for supporting Primrose Hospice.", "", `Primrose Hospice TreeCycle ${EV_YEAR}`];
-  return { subject: `Primrose Hospice TreeCycle ${EV_YEAR} - ${t.name} - your team link`, text: lines.join("\n"), body: lines.map(l => l === link ? `<p><a href="${esc(link)}"><b>Open your team page</b></a><br>${esc(link)}</p>` : l ? `<p>${esc(l)}</p>` : "").join("") }; }
+  return { subject: `Primrose Hospice TreeCycle ${EV_YEAR} - ${t.name} - your team link`, text: lines.join("\n") }; }
 async function emailTeamLink(t) {
   if (!t.email) { toast(`No email address for ${t.name}. Add one with Edit.`); return false; }
   if (!teamLink(t)) { const tok = signupToken(t); if (!await patch("teams/" + t.id, { teamToken: tok, teamTokenAt: nowISO() })) return false; t = { ...t, teamToken: tok }; }
   const em = teamLinkEmail(t), to = [t.email, ...(t.members || []).map(m => m.email).filter(Boolean)];
-  const m = demoMail({ to, subject: em.subject, body: MAILTO ? "" : em.body, text: em.text }); if (!m) return false;
-  if (!await deliver(m)) return false;
-  await patch("teams/" + t.id, { linkEmailedAt: nowISO(), linkEmailedTo: t.email }); toast(MAILTO ? MAIL_TOAST : `Link emailed to ${t.name}`); return true; }
+  const m = demoMail({ to, subject: em.subject, text: em.text }); if (!m) return false;
+  if (!await openMail(m)) return false;
+  await patch("teams/" + t.id, { linkEmailedAt: nowISO(), linkEmailedTo: t.email }); toast(MAIL_TOAST); return true; }
 
 /* ===== 8b Backup run sheets (paper fallback) ===== */
 const backupTodo = () => [...stops.values()].filter(s => !s.status && s.lat != null && s.lon != null && !outArea(s));
@@ -365,7 +356,7 @@ function phaseChip(r) {
 function runPhase(r) {
   if (r.state === "out") return "live";
   if (r.doneAt && ![...runs.values()].some(o => o !== r && o.teamId === r.teamId && (o.n || 0) > (r.n || 0))) return "off";
-  if (r.officeClosedAt || r.doneAt || r.nextRun || r.unloadedAt) return "done";
+  if (r.doneAt || r.nextRun || r.unloadedAt) return "done";
   if (r.arrivedAt) return "unl";
   if (r.returningAt) return "ret";
   return "done"; }
@@ -389,7 +380,7 @@ function renderRuns(main) {
   for (const t of [...teams.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)))) {
     const mine = all.filter(r => r.teamId === t.id).sort((a, b) => (b.n || 0) - (a.n || 0)), last = mine[0];
     if (mine.some(r => ["live", "ret", "unl"].includes(runPhase(r)))) continue;
-    const lastAt = last ? Math.max(T(last.sentAt), T(last.unloadedAt), T(last.officeClosedAt)) : 0;
+    const lastAt = last ? Math.max(T(last.sentAt), T(last.unloadedAt)) : 0;
     const offIso = [t.loggedOffAt, last && runPhase(last) === "off" ? last.doneAt : null].filter(x => x && T(x) >= lastAt).sort((a, b) => T(b) - T(a))[0];
     idle.push({ t, last, offIso }); }
   idle.sort((a, b) => (a.offIso ? 1 : 0) - (b.offIso ? 1 : 0));   // still available first, logged off after
@@ -584,7 +575,7 @@ function renderMisses(main) {
   const oa = all.filter(outArea), oaTo = oa.filter(s => !s.oaEmailAt && s.email), tb = all.filter(tooBig);
   const bigT = !LG() ? null : [...teams.values()].filter(t => t.large && !t.paused).map(t => t.name);
   let h = fastSection() + startReqSection();
-  h += `<h3 style="color:var(--bad)">Missed (${ms.length})</h3><div class="hint" style="margin-bottom:8px">First miss: email the customer. Each customer gets their own email with a link to tell us the tree is out (it goes straight back on the list) or not needed (it closes), plus the driver's photo if there is one. They can also reply to the email${MAILTO ? ": replies come to your inbox, so tap <b>Customer replied</b> on the card when one arrives" : ""}. ${MAILTO ? "The emails open one after another in your own email program: press Send, then <b>I've sent it</b> for the next. " : ""}One rebook only. A second miss gets a final email and the stop is closed.</div>
+  h += `<h3 style="color:var(--bad)">Missed (${ms.length})</h3><div class="hint" style="margin-bottom:8px">First miss: email the customer. Each customer gets their own email with a link to tell us the tree is out (it goes straight back on the list) or not needed (it closes), plus the driver's photo if there is one. They can also reply to the email: replies come to your inbox, so tap <b>Customer replied</b> on the card when one arrives. The emails open one after another in your own email program: press Send, then <b>I've sent it</b> for the next. One rebook only. A second miss gets a final email and the stop is closed.</div>
   <div class="row" style="margin-bottom:8px"><button class="btn bad" data-emailall ${W_() || (!toEmail.length ? "disabled" : "")}>Email ${toEmail.length} missed customer${toEmail.length === 1 ? "" : "s"}</button><button class="btn" data-rebookall ${canWrite && replied.length ? "" : "disabled"}>Rebook ${replied.length} replied</button></div>
   ${ms.length ? `<div class="list">${ms.map(missCard).join("")}</div>` : `<div class="empty">No missed trees.</div>`}`;
   if (don.length || rf.length || rdone.length) h += `<div class="card"><b>Out-of-area answers</b><div class="hint">Kept as a donation: <b>${don.length}</b> · <b>${money(sum(don)) || "£0"}</b>${don.some(s => +s.giftAid) ? ` + ${money(don.reduce((a, s) => a + (+s.giftAid || 0), 0))} Gift Aid` : ""}${unk(don) ? ` (${unk(don)} without an amount)` : ""} · Refunds to do: <b>${rf.length}</b> · <b>${money(sum(rf)) || "£0"}</b> · Refunds done: ${rdone.length} · ${money(sum(rdone)) || "£0"}</div></div>`;
@@ -604,7 +595,7 @@ function missCard(s) {
   if (s.status === "Closed") { state = s.closedReason ? `<span class="chip grey">Closed · ${esc(s.closedReason)}</span>` : `<span class="chip grey">Closed · final email ${tm(s.finalEmailAt)}</span>`; acts = `<button class="btn" data-reopen="${s.ref}" ${dis}>Authorise collection</button>${editBtn(s)}${refundBtn(s)}`; }
   else if (second) { state = `<span class="chip bad">Missed twice</span>`; acts = `<button class="btn bad" data-final="${s.ref}" ${dis}>Send final email &amp; close</button>`; }
   else if (s.replyAt) { state = `<span class="chip done">Replied ${tm(s.replyAt)}</span>`; acts = `<button class="btn" data-rebook="${s.ref}" ${dis}>Rebook</button>`; }
-  else if (s.missedEmailAt) { state = `<span class="chip warn">Emailed ${tm(s.missedEmailAt)} · waiting</span>`; acts = `${MAILTO ? `<button class="btn" data-replied="${s.ref}" ${dis}>Customer replied</button><button class="btn ghost" data-email="${s.ref}" ${dis}>Open email again</button>` : ""}<button class="btn ghost" data-rebook="${s.ref}" ${dis}>Rebook anyway</button>`; }
+  else if (s.missedEmailAt) { state = `<span class="chip warn">Emailed ${tm(s.missedEmailAt)} · waiting</span>`; acts = `<button class="btn" data-replied="${s.ref}" ${dis}>Customer replied</button><button class="btn ghost" data-email="${s.ref}" ${dis}>Open email again</button><button class="btn ghost" data-rebook="${s.ref}" ${dis}>Rebook anyway</button>`; }
   else { state = `<span class="chip bad">Not emailed yet</span>`; acts = `<button class="btn bad" data-email="${s.ref}" ${dis}>Email customer</button>`; }
   const ph = s.photoAt && s.photoKind === "missed" ? `<div class="row" style="align-items:center;gap:10px">${photoBtn(s, "missed")}<span class="hint">Driver's ${+s.photoCount > 1 ? s.photoCount + " photos" : "photo"} ${tm(s.photoAt)}. Tap to enlarge.</span></div>` : (s.noPhotoAt && s.noPhotoKind === "missed" && s.status !== "Closed" ? `<div class="hint">Driver didn't take a photo.</div>` : "");
   const mr = s.missRun ? runOf(s.missRun) : null;
@@ -761,7 +752,7 @@ function realStartBlock(dis) { const st = settings || {}, whoE = e => esc(String
   return `<div class="hint" style="margin-bottom:8px">${line}</div>${!st.realStartedAt && officeRole === "owner" ? `<div class="row" style="margin-bottom:10px"><button class="btn bad" data-realstart ${dis}>Start Real Collection: Clear Test Data</button></div>` : ""}`; }
 function evCal(dis) { const y = +(view.evYear || EV_YEAR), first = new Date(Date.UTC(y, 0, 1)).getUTCDay(), pad = (first + 6) % 7;
   const cells = Array.from({ length: pad }, () => '<span></span>').concat(Array.from({ length: 31 }, (_, i) => { const d = `${y}-01-${String(i + 1).padStart(2, "0")}`;
-    return `<label class="evd${EVENT_DAYS[d] ? " on" : ""}"><input type="checkbox" data-evday="${d}" ${EVENT_DAYS[d] ? "checked" : ""} ${dis}><b>${i + 1}</b></label>`; }));
+    return `<label class="evd${EVENT_DAYS[d] ? " on" : ""}"><input type="checkbox" id="evd-${d}" data-evday="${d}" ${EVENT_DAYS[d] ? "checked" : ""} ${dis}><b>${i + 1}</b></label>`; }));
   return `<div class="row" style="align-items:center;gap:8px;margin-bottom:6px"><b>January</b><select id="ev-year" aria-label="Year" style="width:auto" ${dis}>${[y - 1, y, y + 1, y + 2].map(v => `<option ${v === y ? "selected" : ""}>${v}</option>`).join("")}</select></div>
    <div class="evcal">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(w => `<span class="evh">${w}</span>`).join("")}${cells.join("")}</div>`; }
 function editDrop(p) { return new Promise(async res => { try { await loadPC(); } catch (e) { toast("Couldn't load the postcode list. Reload the page and try again."); return res(false); }
@@ -938,8 +929,8 @@ function reopenData(s, n, extra) { const now = nowISO(), far = s.lat != null && 
 const tooFar = s => s.lat != null && !areaOK(s, s.ref) && dropKm(s) > AUTH_KM;
 async function emailMany(b, list, kind, field) {
   if (!list.length) { toast("No one to email"); return; }
-  let n = 0; for (const s of list) { b.textContent = `${MAILTO ? "Email" : "Sending"} ${n + 1} of ${list.length}…`; if (!await sendCustomerEmail(s, kind)) break; await patch(P(s), { [field]: nowISO() }); n++; if (!MAILTO) await new Promise(r => setTimeout(r, 1200)); }
-  toast(`${n} email${n === 1 ? "" : "s"} ${MAILTO ? "done" : "sent"}${n < list.length ? ` · ${list.length - n} still to email` : ""}`); render(); }
+  let n = 0; for (const s of list) { b.textContent = `Email ${n + 1} of ${list.length}…`; if (!await sendCustomerEmail(s, kind)) break; await patch(P(s), { [field]: nowISO() }); n++; }
+  toast(`${n} email${n === 1 ? "" : "s"} done${n < list.length ? ` · ${list.length - n} still to email` : ""}`); render(); }
 
 const ACT = {
   async backup() { const w = window.open("", "_blank"); if (!w) { toast("Allow pop-ups for this page, then try again"); return; } w.document.write("<p style='font:14px Arial'>Making backup sheets…</p>"); await backupSheets(w); },
@@ -948,7 +939,6 @@ const ACT = {
     const cap = Math.max(1, Math.min(60, parseInt($("#cap")?.value, 10) || t.capacity));
     const r = await call("office_run_preview", { p_team: teamId, p_cap: cap }); if (!r || r.error) { if (r) toast("Couldn't build a run. Try again."); return; }
     preview = { teamId, capacity: r.capacity, refs: r.refs || [] }; render(); },
-  async rebuild() { return ACT.build(); },
   async pvpick() { const teamId = $("#team-sel")?.value, t = teams.get(teamId); if (!t) { toast("Choose a team first"); return; }
     preview = { teamId, capacity: Math.max(1, Math.min(60, parseInt($("#cap")?.value, 10) || t.capacity)), refs: [] }; view.pvq = ""; render(); $("#pv-q")?.focus(); },
   async pvadd(b, d) { if (!preview) return; const ref = +d.pvadd; if (!preview.refs.includes(ref)) preview.refs.push(ref); render(); },
@@ -1021,7 +1011,7 @@ const ACT = {
   async rebook(b, d) { const s = S(d.rebook); if (await patch(P(s), { status: "", run: null, rebooked: true, rebookedAt: nowISO() }, { status: "Missed" })) toast(`${s.name} rebooked`); },
   async rebookall() { const list = [...stops.values()].filter(s => s.status === "Missed" && s.replyAt && s.attempts === 1); let n = 0;
     for (const s of list) { const up = { status: "", run: null, rebooked: true, rebookedAt: nowISO() }; if (await D.patch(P(s), up, { status: "Missed" }).catch(() => false) === true) { localApply(P(s), up, false); n++; } } toast(`${n} rebooked`); },
-  async final(b, d) { const s = S(d.final); if (await sendCustomerEmail(s, "final")) { await patch(P(s), { status: "Closed", finalEmailAt: nowISO() }); toast(`Final email sent to ${s.name}`); } },
+  async final(b, d) { const s = S(d.final); if (await sendCustomerEmail(s, "final") && await patch(P(s), { status: "Closed", finalEmailAt: nowISO() }, { status: "Missed" })) toast(`Final email sent to ${s.name}`); },
   // ---- teams ----
   async mklink(b, d) { const t = teams.get(d.mklink); if (!t) return; if (d.renew && !await confirmBox("Reset link?", `${t.name}'s old link will stop working. Send them the new one.`, "Reset Link")) return;
     if (await patch("teams/" + t.id, { teamToken: d.renew ? newTeamToken() : signupToken(t), teamTokenAt: nowISO() })) toast(`Link ready for ${t.name}. Tap Copy Link to send it.`); },
@@ -1116,14 +1106,16 @@ document.addEventListener("click", async e => {
 render();
 (async () => {
   me = await D.signIn(); connected = true; render();
-  // redraw shortly after changes arrive, keeping whatever the user is typing or has ticked
+  // redraw shortly after changes arrive, keeping only what this user has typed or ticked but not saved (data-edited);
+  // everything else shows the latest saved value, so a colleague's change is never put back
+  document.addEventListener("input", e => { if (e.target.id && e.target.closest("#main")) e.target.dataset.edited = "1"; }, true);
   const keep = () => { const ae = document.activeElement; return ae && ae.id && ae.tagName !== "BUTTON" ? { id: ae.id } : null; };
   let rdT = null; const redrawSoon = () => { clearTimeout(rdT); rdT = setTimeout(redraw, 120); };
   const redraw = () => { const k = keep(), vals = {}, ticks = {};
-    document.querySelectorAll("#main input[id], #main select[id]").forEach(el => { if (el.type === "checkbox") ticks[el.id] = el.checked; else vals[el.id] = el.value; });
+    document.querySelectorAll("#main input[id][data-edited], #main select[id][data-edited]").forEach(el => { if (el.type === "checkbox") ticks[el.id] = el.checked; else vals[el.id] = el.value; });
     if (view.tab === "map" && MAP && document.getElementById("mapwrap")) { renderTally(); renderTabs(); drawMap(); } else render();
-    for (const [id, v] of Object.entries(vals)) { const el = document.getElementById(id); if (!el) continue; if (id === "team-sel") { if (teams.has(v)) el.value = v; } else if (!/^pf-/.test(id)) el.value = v; }
-    for (const [id, v] of Object.entries(ticks)) { const el = document.getElementById(id); if (el) el.checked = v; }
+    for (const [id, v] of Object.entries(vals)) { const el = document.getElementById(id); if (!el || el.value === v) continue; if (id === "team-sel") { if (teams.has(v)) el.value = v; } else if (!/^pf-/.test(id)) el.value = v; if (el.value === v) el.dataset.edited = "1"; }
+    for (const [id, v] of Object.entries(ticks)) { const el = document.getElementById(id); if (el && el.checked !== v) { el.checked = v; el.dataset.edited = "1"; } }
     if (k) { const el = document.getElementById(k.id); if (el) el.focus(); } };
   const lost = () => { if (!got.stops) { connected = null; render(); } if (Date.now() - (window.__lostAt || 0) > 60000) { window.__lostAt = Date.now(); toast("Connection lost: retrying…"); } };
   D.watch("stops", rows => { stops = new Map(rows.map(r => [+r.data.ref, tidyStop({ ...r.data })])); got.stops = true; ISO = null; redrawSoon(); }, lost);

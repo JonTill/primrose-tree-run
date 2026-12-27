@@ -2,19 +2,18 @@
    collections, then returns, unloads, and takes another run or finishes for the day. */
 (function () {
   const { $, esc, short, toast, client, setEV, evYear } = TR;
-  const { ask, confirmAct, notWhy, photoStep, dropPick, dpOf, otherDrops, totLine, telLink, callBtn, markErr } = FIELD;
+  const { ask, confirmAct, notWhy, photoStep, dpOf, otherDrops, totLine, telLink, callBtn, markErr } = FIELD;
   const sb = client();
-  const DEPOT = "Primrose Hospice, St Godwalds Road, Bromsgrove B60 3BW";
   let token = (location.hash || "").replace(/^#/, "").trim();
-  let data = null, busy = false, pend = null, showList = false;
+  let data = null, busy = false, showList = false;
   const q = s => encodeURIComponent(short(s.address) + ", " + s.postcode);
   const large = s => s.large && data.largeOn;
 
-  // Google Maps directions in parts of 9 stops, ending at the drop-off
-  function routeLinks(list, here) { const out = [];
+  // Google Maps directions in parts of 9 stops, from the team's drop-off (else the main one) and back to it
+  function routeLinks(list, here) { const out = [], base = dpOf({ dropPoint: data.run.dropPoint || data.homeDrop }, data.dropPoints).full;
     for (let i = 0; i < list.length; i += 9) { const part = list.slice(i, i + 9);
-      const start = i === 0 ? (here ? "" : DEPOT) : short(list[i - 1].address) + ", " + list[i - 1].postcode;
-      const pts = [start, ...part.map(s => short(s.address) + ", " + s.postcode)]; if (i + 9 >= list.length) pts.push(dpOf(data.run, data.dropPoints).full);
+      const start = i === 0 ? (here ? "" : base) : short(list[i - 1].address) + ", " + list[i - 1].postcode;
+      const pts = [start, ...part.map(s => short(s.address) + ", " + s.postcode)]; if (i + 9 >= list.length) pts.push(base);
       out.push("https://www.google.com/maps/dir/" + pts.map(encodeURIComponent).join("/")); }
     return out; }
 
@@ -26,21 +25,21 @@
     $("#title").textContent = `Run ${r.n} · ${r.team}`; document.title = `TreeCycle ${evYear()} · Driver`;
     if (data.nextToken && r.state !== "out" && data.nextToken !== token) { location.hash = data.nextToken; return; }
     $("#sub").innerHTML = `${mine.length} stops · ${r.trees} trees${r.state !== "out" ? ' · <span class="chip">Finished</span>' : ""}${r.auto ? ' · <span class="chip ex">Your new run</span>' : ""}`;
-    const call = callBtn(data.office);
+    const call = callBtn(data.office), gotTrees = mine.reduce((t, s) => t + (s.status === "Collected" ? (+s.trees || 1) : 0), 0);
     $("#howto").hidden = !live;
-    if (!live && !showList) { m.innerHTML = endStage(r, got, missed, skipped, call); return; }
+    if (!live && !showList) { m.innerHTML = endStage(r, got, gotTrees, missed, skipped, call); return; }
     const marked = mine.some(s => s.status === "Collected" || s.status === "Missed"), todo = mine.filter(s => s.status === "out");
     const links = routeLinks(marked ? todo : mine.filter(s => s.status !== "Skipped"), marked);
     m.innerHTML = `<div class="bar">${!live ? `<button class="btn blue" data-summary>Back</button>` : ""}${(live ? links : []).map((u, i) => `<a class="btn" href="${u}" target="_blank" rel="noopener">${links.length > 1 ? `Route part ${i + 1}` : marked ? "Route from here in Maps" : "Open route in Maps"}</a>`).join("")}${call}</div>
    <div class="prog">${got} collected · ${missed} missed${skipped ? ` · ${skipped} skipped` : ""} · ${left} to go</div>
-   <div class="prog">${totLine(mine.reduce((t, s) => t + (s.status === "Collected" ? (+s.trees || 1) : 0), 0), data.report)}</div>
+   <div class="prog">${totLine(gotTrees, data.report)}</div>
    ${list.map((s, i) => `<div class="stop ${s.status === "Missed" ? "m" : s.status === "Collected" ? "c" : s.status === "Skipped" ? "s" : ""} ${s.status === "moved" ? "d" : ""}">
      <div class="top"><div class="n">${i + 1}</div><div class="body" style="display:flex;flex-direction:column;gap:4px"><div class="clbl">Collection${s.rebooked ? ' <span class="chip">2nd visit</span>' : ""}${s.extra ? ' <span class="chip ex">Extra</span>' : ""}${large(s) ? ' <span class="chip big">Large tree</span>' : ""}</div>
      <div class="q1">${s.trees} tree${s.trees > 1 ? "s" : ""} · ${esc(s.name)}${telLink(s)}</div>
      <div class="ad1">${esc(short(s.address))}, ${esc(s.postcode)}</div><div class="in1">Info: ${esc(s.where)}${s.booked && s.booked != s.trees ? ` · booked ${s.booked}` : ""}</div></div></div>
      ${s.status === "moved" ? '<div class="info">Taken off your run by the office.</div>' :
       `<div class="acts">${live && s.status === "out" ? `<a class="btn navb nav" href="https://www.google.com/maps/dir/?api=1&destination=${q(s)}" target="_blank" rel="noopener">Navigate</a>` : ""}
-       <button class="got ${s.status === "Collected" ? "on" : ""} ${pend && pend.ref === s.ref && pend.b === "Collected" ? "sel" : ""}" data-ref="${s.ref}" data-v="Collected" ${live ? "" : "disabled"}>Collected</button>
+       <button class="got ${s.status === "Collected" ? "on" : ""}" data-ref="${s.ref}" data-v="Collected" ${live ? "" : "disabled"}>Collected</button>
        <button class="miss ${s.status === "Missed" || s.status === "Skipped" ? "on" : ""}" data-ref="${s.ref}" data-v="Not" ${live ? "" : "disabled"}>Not collected</button></div>${s.status === "Skipped" ? `<div class="info">Skipped${s.skipReason ? ": " + esc(s.skipReason) : ""}. Back on the to-do list for ${s.skipReason === "Tree too big" ? "a large-tree team" : "another team"}.</div>` : ""}${(s.status === "Missed" || (s.status === "Skipped" && s.skipReason === "Tree too big")) ? (s.photo ? '<div class="phok">Photo added</div>' : live ? `<div class="acts"><button class="addph" data-addphoto="${s.ref}">Add photo</button></div>` : "") : ""}`}
    </div>`).join("")}
    ${!live ? "" : left ? `<button class="done" disabled>Mark every stop to finish · ${left} to go</button>`
@@ -49,9 +48,9 @@
   }
 
   // After the run: heading back, unloading, unloaded, or the thank-you
-  function endStage(r, got, missed, skipped, call) {
+  function endStage(r, got, gotTrees, missed, skipped, call) {
     if (r.doneAt) { const p = data.report || {};
-      return `<div class="thanks"><h2>Thank you, ${esc(r.team)}!</h2><div class="lbl">Today your team collected</div><div class="big">${p.todayTrees ?? got}</div><div class="lbl">Christmas trees for Primrose Hospice</div>
+      return `<div class="thanks"><h2>Thank you, ${esc(r.team)}!</h2><div class="lbl">Today your team collected</div><div class="big">${p.todayTrees ?? gotTrees}</div><div class="lbl">Christmas trees for Primrose Hospice</div>
       <div class="sm">${p.todayRuns || 1} run${(p.todayRuns || 1) === 1 ? "" : "s"} · ${p.todayStops ?? got} houses</div>
       ${p.allTrees > p.todayTrees ? `<div class="sm">This weekend so far: <b>${p.allTrees} trees</b> on ${p.allRuns} runs</div>` : ""}
       ${p.eventTrees ? `<div class="sm">Everyone together: <b>${p.eventTrees} trees</b> collected so far</div>` : ""}
@@ -60,7 +59,7 @@
     const dp = dpOf(r, data.dropPoints);
     if (!r.unloadedAt && !r.arrivedAt) return `<div class="endp"><h2>Heading back to unload</h2><div class="sub">${got} collected, ${missed} missed${skipped ? `, ${skipped} skipped` : ""}.</div><div class="clbl">Drop-off point</div><div class="q1">${esc(dp.name)}</div><div class="ad1">${esc(dp.full)}</div>${dp.hours || dp.notes ? `<div class="in1">${esc([dp.hours, dp.notes].filter(Boolean).join(" · "))}</div>` : ""}
       <a class="btn navb" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dp.full)}" target="_blank" rel="noopener">Navigate to Drop Off</a><button class="btn blue" data-arrived>Arrived at ${esc(dp.name)}</button>${otherDrops(dp, data.dropPoints)}</div><div class="bar">${call}</div>`;
-    if (!r.unloadedAt) return `<div class="endp"><h2>Unloading at ${esc(dp.name)}</h2><div class="sub">Unload your ${got} tree${got === 1 ? "" : "s"} where you're shown. Tap the button once the van is empty.</div>
+    if (!r.unloadedAt) return `<div class="endp"><h2>Unloading at ${esc(dp.name)}</h2><div class="sub">Unload your ${gotTrees} tree${gotTrees === 1 ? "" : "s"} where you're shown. Tap the button once the van is empty.</div>
       <button class="btn blue" data-unloaded>Unloaded</button></div><div class="bar">${call}</div>`;
     return `<div class="endp"><h2>Unloaded. Thank you!</h2><div class="sub">Run ${r.n} is done. Ready for more?</div>
       ${data.selfService ? `<button class="btn" data-nextrun>Give me another run</button>` : `<div class="sub">Call the office if you'd like another run.</div>`}
@@ -83,6 +82,7 @@
   async function load() { if (!token) { data = { error: "not_found" }; return render(); }
     const { data: d, error } = await sb.rpc("driver_get_run2", { p_token: token });
     if (error) { if (!data) $("#main").innerHTML = `<div class="empty">Couldn't load your run. Check your signal and tap Try again. If it keeps happening, call the office.</div><button class="btn" data-retry>Try again</button>`; else toast("No signal? Retrying…", 2200); return; }
+    if (d && d.error && d.nextToken && d.nextToken !== token) { location.hash = d.nextToken; return; }   // an old link: go on to the team's next run
     if (d && !d.error) setEV(d);
     data = d; render(); }
 
@@ -107,8 +107,8 @@
     if (e.target.closest("[data-gohome]")) { try { sessionStorage.setItem("tr-gohome", "1"); } catch (_) { } return; }
     if (e.target.closest("[data-showlist]")) { showList = true; render(); scrollTo(0, 0); return; }
     if (e.target.closest("[data-summary]")) { showList = false; render(); scrollTo(0, 0); return; }
-    const sdp = e.target.closest("button[data-chdrop],button[data-setdrop]");
-    if (sdp) { if (busy) return; const id = sdp.dataset.setdrop || await dropPick(data.dropPoints || [], data.run.dropPoint); if (!id) return;
+    const sdp = e.target.closest("button[data-setdrop]");
+    if (sdp) { if (busy) return; const id = sdp.dataset.setdrop;
       busy = true; const { data: res, error } = await sb.rpc("driver_set_drop", { p_token: token, p_id: id }); busy = false;
       if (error || res?.error) toast("Couldn't change it. Try again.", 2200); else toast(`Unloading at ${res.dropPoint.name}`, 2200); await load(); return; }
     const x = e.target.closest("button[data-extra],button[data-return],button[data-arrived],button[data-unloaded],button[data-nextrun],button[data-done]");
@@ -124,16 +124,13 @@
       if ("unloaded" in k) { if (await step(x, "Saving…", "driver_unloaded")) { await load(); window.scrollTo(0, 0); } return; }
       if ("nextrun" in k) { const res = await step(x, "Building your next run…", "driver_next_run"); if (!res) return;
         if (res.ok && res.token) { toast(res.n ? `Run ${res.n}: ${res.stops} stops, ${res.trees} trees` : "Opening your run", 2200); location.hash = res.token; return; }
-        toast(res.error === "none_left" ? "There are no more collections waiting. Thank you! Tap I'm done for the day." : res.error === "team_busy" ? "Your team already has a run out. Check your messages." : res.error === "switched_off" ? "Call the office for your next run." : res.error === "paused" ? "The office has paused your team. Please call the office." : "Couldn't build a run. Call the office.", 2200); await load(); return; }
+        toast(res.error === "none_left" ? "There are no more collections waiting. Thank you! Tap I'm done for the day." : res.error === "team_busy" ? "Your team already has a run out. Check your messages." : res.error === "switched_off" ? "Call the office for your next run." : res.error === "paused" ? "The office has paused your team. Please call the office." : res.error === "out_of_hours" ? "It's outside your team's agreed times. Call the office if you'd like another run." : "Couldn't build a run. Call the office.", 2200); await load(); return; }
       if ("done" in k) { if (await step(x, "Saving…", "driver_done")) { await load(); window.scrollTo(0, 0); } return; }
       return; }
     const ap = e.target.closest("button[data-addphoto]");
     if (ap) { const s = data.stops.find(x => String(x.ref) === ap.dataset.addphoto); await photoStep(sb, token, s, s.status === "Missed" ? "missed" : "toobig"); render(); load(); return; }
-    if (e.target.closest("button[data-cx]")) { pend = null; render(); return; }
-    const cf = e.target.closest("button[data-cfm]");
-    if (cf) { if (!pend || busy) return; const p = pend; pend = null; return save(p.ref, p.v, null, cf); }
     const b = e.target.closest("button[data-ref]"); if (!b || busy) return;
-    const s = data.stops.find(x => String(x.ref) === b.dataset.ref); pend = null;
+    const s = data.stops.find(x => String(x.ref) === b.dataset.ref);
     const isOn = b.dataset.v === "Collected" ? s.status === "Collected" : (s.status === "Missed" || s.status === "Skipped");
     if (isOn) { if (!await confirmAct(s, "out")) return; return save(s.ref, "out", null, b); }
     if (b.dataset.v === "Collected") { const r = await confirmAct(s, "Collected"); if (!r) return; return r.extra !== 0 ? saveTrees(s, r.total, b) : save(s.ref, "Collected", null, b); }

@@ -62,10 +62,6 @@
   async function remove(path) { const { error } = await sb.from("docs").delete().eq("path", path); if (error) fail(error); }
   async function get(path) { const { data, error } = await sb.from("docs").select("data").eq("path", path).maybeSingle(); if (error) fail(error); return data ? data.data : null; }
   async function rpc(fn, args) { const { data, error } = await sb.rpc(fn, args || {}); if (error) fail(error); return data || {}; }
-  // Outlook through the "outlook" Edge Function (used when config.emailMode isn't "mailto")
-  async function sendMail(input) { const { data, error } = await sb.functions.invoke("outlook", { body: { tool: "outlook_send_mail", input } });
-    if (error) { let m = error.message; try { const b = await error.context.json(); m = b.error || m; } catch (e) { } throw Object.assign(new Error(m), { code: /not.?configured/i.test(m) ? "server_not_connected" : "tool_error" }); }
-    if (data && data.error) throw Object.assign(new Error(data.error), { code: "tool_error" }); return data; }
 
-  W.OFFICE_DATA = { sb, cfg, signIn, watch, refresh, put, patch, remove, get, rpc, sendMail };
+  W.OFFICE_DATA = { sb, signIn, watch, refresh, put, patch, remove, get, rpc };
 })(window);
