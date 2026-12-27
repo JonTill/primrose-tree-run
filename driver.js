@@ -2,7 +2,7 @@
    collections, then returns, unloads, and takes another run or finishes for the day. */
 (function () {
   const { $, esc, short, toast, client, setEV, evYear } = TR;
-  const { ask, confirmAct, notWhy, photoStep, dpOf, otherDrops, totLine, telLink, callBtn, markErr } = FIELD;
+  const { ask, confirmAct, notWhy, photoStep, dpOf, changeDrop, dropPick, totLine, telLink, callBtn, markErr } = FIELD;
   const sb = client();
   let token = (location.hash || "").replace(/^#/, "").trim();
   let data = null, busy = false, showList = false;
@@ -58,7 +58,7 @@
       <div class="bar">${data.teamLink ? `<a class="btn blue" href="team.html#${esc(data.teamLink)}" data-gohome>Home page</a>` : ""}<button class="btn ghost" data-showlist>See this run's stops</button>${call}</div>`; }
     const dp = dpOf(r, data.dropPoints);
     if (!r.unloadedAt && !r.arrivedAt) return `<div class="endp"><h2>Heading back to unload</h2><div class="sub">${got} collected, ${missed} missed${skipped ? `, ${skipped} skipped` : ""}.</div><div class="clbl">Drop-off point</div><div class="q1">${esc(dp.name)}</div><div class="ad1">${esc(dp.full)}</div>${dp.hours || dp.notes ? `<div class="in1">${esc([dp.hours, dp.notes].filter(Boolean).join(" · "))}</div>` : ""}
-      <a class="btn navb" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dp.full)}" target="_blank" rel="noopener">Navigate to Drop Off</a><button class="btn blue" data-arrived>Arrived at ${esc(dp.name)}</button>${otherDrops(dp, data.dropPoints)}</div><div class="bar">${call}</div>`;
+      <a class="btn navb" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dp.full)}" target="_blank" rel="noopener">Navigate to Drop Off</a><button class="btn blue" data-arrived>Arrived at ${esc(dp.name)}</button>${changeDrop(dp, data.dropPoints)}</div><div class="bar">${call}</div>`;
     if (!r.unloadedAt) return `<div class="endp"><h2>Unloading at ${esc(dp.name)}</h2><div class="sub">Unload your ${gotTrees} tree${gotTrees === 1 ? "" : "s"} where you're shown. Tap the button once the van is empty.</div>
       <button class="btn blue" data-unloaded>Unloaded</button></div><div class="bar">${call}</div>`;
     return `<div class="endp"><h2>Unloaded. Thank you!</h2><div class="sub">Run ${r.n} is done. Ready for more?</div>
@@ -78,6 +78,9 @@
   async function step(btn, label, fn, args) { if (busy) return null; busy = true; btn.disabled = true; const old = btn.textContent; btn.textContent = label;
     const { data: res, error } = await sb.rpc(fn, { p_token: token, ...(args || {}) }); busy = false;
     if (error) { toast("Couldn't save. Check signal and tap again.", 2200); btn.disabled = false; btn.textContent = old; return null; } return res || {}; }
+
+  // Remember the team's drop-off, so their next runs use it without asking
+  const saveHome = async id => { if (data.teamLink) await sb.rpc("team_set_drop", { p_token: data.teamLink, p_id: id }); };
 
   async function load() { if (!token) { data = { error: "not_found" }; return render(); }
     const { data: d, error } = await sb.rpc("driver_get_run2", { p_token: token });
@@ -107,9 +110,8 @@
     if (e.target.closest("[data-gohome]")) { try { sessionStorage.setItem("tr-gohome", "1"); } catch (_) { } return; }
     if (e.target.closest("[data-showlist]")) { showList = true; render(); scrollTo(0, 0); return; }
     if (e.target.closest("[data-summary]")) { showList = false; render(); scrollTo(0, 0); return; }
-    const sdp = e.target.closest("button[data-setdrop]");
-    if (sdp) { if (busy) return; const id = sdp.dataset.setdrop;
-      busy = true; const { data: res, error } = await sb.rpc("driver_set_drop", { p_token: token, p_id: id }); busy = false;
+    if (e.target.closest("[data-chdrop]")) { if (busy) return; const cur = dpOf(data.run, data.dropPoints).id, id = await dropPick("Change drop-off", "We'll use this for your next runs too.", data.dropPoints, cur); if (!id || id === cur) return;
+      busy = true; const { data: res, error } = await sb.rpc("driver_set_drop", { p_token: token, p_id: id }); if (!error && !res?.error) await saveHome(id); busy = false;
       if (error || res?.error) toast("Couldn't change it. Try again.", 2200); else toast(`Unloading at ${res.dropPoint.name}`, 2200); await load(); return; }
     const x = e.target.closest("button[data-extra],button[data-return],button[data-arrived],button[data-unloaded],button[data-nextrun],button[data-done]");
     if (x) { const k = x.dataset;
@@ -120,7 +122,7 @@
       if ("return" in k) { if (!await ask("Heading back to unload?", "Your run is finished and the office will see it straight away. You can't add more stops to this run afterwards.", "Returning to unload")) return;
         const res = await step(x, "Saving…", "driver_return"); if (!res) return;
         if (res.error === "not_finished") toast(`${res.left} stop${res.left === 1 ? "" : "s"} still to mark`, 2200); else toast("Drive safely", 2200); await load(); window.scrollTo(0, 0); return; }
-      if ("arrived" in k) { if (await step(x, "Saving…", "driver_arrived")) { await load(); window.scrollTo(0, 0); } return; }
+      if ("arrived" in k) { const first = !data.homeDrop, id = dpOf(data.run, data.dropPoints).id, res = await step(x, "Saving…", "driver_arrived"); if (res) { if (first && !res.error) await saveHome(id); await load(); window.scrollTo(0, 0); } return; }
       if ("unloaded" in k) { if (await step(x, "Saving…", "driver_unloaded")) { await load(); window.scrollTo(0, 0); } return; }
       if ("nextrun" in k) { const res = await step(x, "Building your next run…", "driver_next_run"); if (!res) return;
         if (res.ok && res.token) { toast(res.n ? `Run ${res.n}: ${res.stops} stops, ${res.trees} trees` : "Opening your run", 2200); location.hash = res.token; return; }

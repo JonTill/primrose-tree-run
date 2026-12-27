@@ -81,10 +81,13 @@
 
   // The run's drop-off point (or the main one, or HQ), with a one-line address
   function dpOf(r, dropPoints) { const p = (r && r.dropPoint) || (dropPoints || [])[0] || HQ; return { ...p, full: `${p.address || ""}${p.postcode ? ", " + p.postcode : ""}` }; }
-  // The other drop-off points, nearest to this one first
-  function otherDrops(dp, dropPoints) { const k = (a, b) => a.lat == null || b.lat == null ? 0 : (a.lat - b.lat) ** 2 + ((a.lon - b.lon) * 0.61) ** 2;
-    const o = (dropPoints || []).filter(p => p.id !== dp.id).sort((a, b) => k(dp, a) - k(dp, b)); if (!o.length) return "";
-    return `<div class="clbl" style="color:var(--muted);margin-top:8px">Or unload at</div>` + o.map(p => `<button class="btn ghost" data-setdrop="${esc(p.id)}" style="text-align:left;line-height:1.3"><b>${esc(p.name)}</b><br><span style="font-weight:400;font-size:.9rem">${esc(p.address || "")}${p.postcode ? ", " + esc(p.postcode) : ""}${p.hours ? " · " + esc(p.hours) : ""}</span></button>`).join(""); }
+  // Small "Change drop-off" button, only when there is somewhere else to go
+  const changeDrop = (dp, dropPoints) => (dropPoints || []).some(p => p.id !== dp.id) ? `<button class="btn ghost" data-chdrop style="width:auto;min-height:0;padding:6px 12px">Change drop-off</button>` : "";
+  // Pick a drop-off -> id | null (cancelled)
+  function dropPick(title, sub, dropPoints, cur) { return new Promise(res => { const m = modal(`<h2>${esc(title)}</h2><div class="sub">${esc(sub)}</div>
+   ${(dropPoints || []).map(p => `<button class="btn ${p.id === cur ? "" : "ghost"}" data-dp="${esc(p.id)}" style="text-align:left;line-height:1.3"><b>${esc(p.name)}</b><br><span style="font-weight:400;font-size:.9rem">${esc(p.address || "")}${p.postcode ? ", " + esc(p.postcode) : ""}${p.hours ? " · " + esc(p.hours) : ""}</span></button>`).join("")}
+   <button class="btn ghost" data-dp="">Cancel</button>`);
+    m.addEventListener("click", e => { const b = e.target.closest("[data-dp]"); if (!b) return; m.remove(); res(b.dataset.dp || null); }); }); }
   // "This run 6 trees · Today 14 · So far 30"
   function totLine(n, report) { const p = report || {}, a = [`This run <b>${n}</b> tree${n === 1 ? "" : "s"}`];
     if ((p.todayRuns || 0) > 1) a.push(`Today <b>${p.todayTrees || 0}</b>`);
@@ -98,5 +101,5 @@
     : e === "not_found" ? (team ? "This run has finished. Updating your screen." : "This run has been completed.")
     : e === "too_fast" ? "Too quick: mark each collection when you're at the house. Try again in a few seconds." : "Couldn't save.";
 
-  W.FIELD = { modal, ask, confirmAct, notWhy, cfNote, shrink, photoStep, dpOf, otherDrops, totLine, telLink, navUrl, callBtn, markErr };
+  W.FIELD = { modal, ask, confirmAct, notWhy, cfNote, shrink, photoStep, dpOf, changeDrop, dropPick, totLine, telLink, navUrl, callBtn, markErr };
 })(window);

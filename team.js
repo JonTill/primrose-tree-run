@@ -2,7 +2,7 @@
    Start a run, get one collection at a time (two held), mark each, Van full / Head back, unload, repeat. */
 (function () {
   const { $, esc, short, toast, client, EV, setEV, evYear, evRange, fmtD, addD, pcLookup } = TR;
-  const { modal, ask, confirmAct, notWhy, photoStep, dpOf, otherDrops, totLine, telLink, navUrl, callBtn, markErr } = FIELD;
+  const { modal, ask, confirmAct, notWhy, photoStep, dpOf, changeDrop, dropPick, totLine, telLink, navUrl, callBtn, markErr } = FIELD;
   const sb = client();
   const teamToken = (location.hash || "").replace(/^#/, "").trim();
   window.addEventListener("hashchange", () => location.reload());
@@ -13,26 +13,22 @@
   function notFullWhy() { return new Promise(res => { const m = modal(`<h2>Heading back, not full?</h2><div class="sub">Any collections you haven't done go back on the list. It won't lower the number of trees the app plans for your vehicle.</div>
    <button class="btn" data-n="Out of time">Out of time</button><button class="btn" data-n="End of the day">End of the day</button><button class="btn" data-n="Other">Other reason</button><button class="btn ghost" data-n="">Cancel</button>`);
     m.addEventListener("click", e => { const b = e.target.closest("[data-n]"); if (!b) return; m.remove(); res(b.dataset.n || null); }); }); }
-  // Where are you starting from? -> {lat,lon} | null (no position) | undefined (cancelled)
-  function whereStart() { return new Promise(res => { const m = modal(`<h2>Where are you starting from?</h2><div class="sub">We'll send you somewhere no other team is working.</div>
+  // Where are you starting from? Only asked until the team has a drop-off -> {lat,lon} | {drop} | null (no position) | undefined (cancelled)
+  function whereStart() { return new Promise(res => { const m = modal(`<h2>Where are you starting from?</h2><div class="sub">We'll send you somewhere no other team is working. We'll remember your drop-off, so you won't be asked again.</div>
    <button class="btn" data-w="gps">Use my location</button>${(data.dropPoints || []).map(p => `<button class="btn ghost" data-w="drop" data-id="${esc(p.id)}">We're at ${esc(p.name)}</button>`).join("")}
    <div class="bar"><input class="pcin" id="pc" placeholder="Or enter a postcode" autocomplete="postal-code"><button class="btn" data-w="pc" style="width:auto">Go</button></div>
    <div class="sub" id="ws"></div><button class="btn ghost" data-w="x">Cancel</button>`);
     m.addEventListener("click", async e => { const b = e.target.closest("[data-w]"); if (!b) return; const w = b.dataset.w, st = m.querySelector("#ws");
       if (w === "x") { m.remove(); return res(undefined); }
-      if (w === "drop") { m.remove(); const p = (data.dropPoints || []).find(x => x.id === b.dataset.id); return res(p ? { lat: +p.lat, lon: +p.lon } : null); }
+      if (w === "drop") { m.remove(); const p = (data.dropPoints || []).find(x => x.id === b.dataset.id); return res(p ? { lat: +p.lat, lon: +p.lon, drop: p.id } : null); }
       if (w === "gps") { if (b.disabled) return; b.disabled = true; st.textContent = "Finding you…"; const p = await getPos(12000); b.disabled = false;
         if (!p) { st.textContent = "Couldn't get your location. Allow location for this page, or tap one of the other options."; return; } m.remove(); return res(p); }
       if (w === "pc") { const v = m.querySelector("#pc").value.trim(); if (!v) { st.textContent = "Enter a postcode"; return; } st.textContent = "Looking up…";
         let p = null; try { p = await pcLookup(v); } catch (_) { } if (!p) { st.textContent = "Postcode not found. Check it, or use your location."; return; } m.remove(); return res(p); } }); }); }
 
-  // the team's preferred drop-off: runs start there and come back there -> id | "" (none) | undefined (cancelled)
-  function homePick() { return new Promise(res => { const cur = data.team.homeDrop && data.team.homeDrop.id;
-    const m = modal(`<h2>Your team's drop-off</h2><div class="sub">Your runs will start from here, collect the nearest trees first, and come back here to unload.</div>
-   ${(data.dropPoints || []).map(p => `<button class="btn ${p.id === cur ? "" : "ghost"}" data-hd="${esc(p.id)}" style="text-align:left"><b>${esc(p.name)}</b><br><span style="font-weight:400;font-size:.9rem">${esc(p.address || "")}${p.postcode ? ", " + esc(p.postcode) : ""}</span></button>`).join("")}
-   <button class="btn ${cur ? "ghost" : ""}" data-hd="">No preference: ask where we're starting each time</button><button class="btn ghost" data-hd="x">Cancel</button>`);
-    m.addEventListener("click", e => { const b = e.target.closest("[data-hd]"); if (!b) return; m.remove(); res(b.dataset.hd === "x" ? undefined : b.dataset.hd); }); }); }
-  const homeLine = () => { const h = data.team.homeDrop; return `<div class="sub">${h ? `Your drop-off: <b>${esc(h.name)}</b>. Runs start and finish there.` : "No drop-off chosen: you'll be asked where you're starting."} <button class="btn ghost" data-homedrop style="width:auto;min-height:0;padding:6px 12px;margin-top:6px">${h ? "Change" : "Choose a drop-off"}</button></div>`; };
+  // the team's drop-off, remembered once picked: runs start there and come back there
+  const saveHome = id => rpc("team_set_drop", { p_token: teamToken, p_id: id }, true);
+  const homeLine = () => { const h = data.team.homeDrop; return `<div class="sub">${h ? `Your drop-off: <b>${esc(h.name)}</b>. Runs start and finish there.` : "No drop-off chosen yet: we'll remember the first one you use."} <button class="btn ghost" data-homedrop style="width:auto;min-height:0;padding:6px 12px;margin-top:6px">${h ? "Change" : "Choose a drop-off"}</button></div>`; };
 
   function getPos(timeout) { return new Promise(res => { if (!navigator.geolocation) return res(null);
     let done = false; const fin = v => { if (!done) { done = true; res(v); } }; setTimeout(() => fin(null), (timeout || 10000) + 4000);   // never hang if the permission prompt is ignored
@@ -116,7 +112,7 @@
       m.innerHTML = `<div class="endp"><h2>You have a run from the office</h2><div class="sub">Open it to see your stops.</div><a class="btn" href="driver.html#${esc(r.token)}">Open run ${r.n}</a></div>`; return; }
     if (ph === "returning") { $("#sub").textContent = `Run ${r.n} · ${r.collectedTrees || 0} trees on board`; const dp = dpOf(r, data.dropPoints);
       m.innerHTML = `<div class="endp"><h2>Heading back to unload</h2><div class="clbl">Drop-off point</div><div class="q1">${esc(dp.name)}</div><div class="ad1">${esc(dp.full)}</div>${dp.hours || dp.notes ? `<div class="in1">${esc([dp.hours, dp.notes].filter(Boolean).join(" · "))}</div>` : ""}
-      <a class="btn navb" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dp.full)}" target="_blank" rel="noopener">Navigate to Drop Off</a><button class="btn blue" data-st="driver_arrived">Arrived at ${esc(dp.name)}</button>${otherDrops(dp, data.dropPoints)}</div><div class="bar">${call}</div>`; return; }
+      <a class="btn navb" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dp.full)}" target="_blank" rel="noopener">Navigate to Drop Off</a><button class="btn blue" data-st="driver_arrived">Arrived at ${esc(dp.name)}</button>${changeDrop(dp, data.dropPoints)}</div><div class="bar">${call}</div>`; return; }
     if (ph === "unloading") { $("#sub").textContent = `Run ${r.n}`;
       m.innerHTML = `<div class="endp"><h2>Unloading at ${esc(dpOf(r, data.dropPoints).name)}</h2><div class="sub">Unload your ${r.collectedTrees || 0} tree${r.collectedTrees === 1 ? "" : "s"} where you're shown. Tap the button once the van is empty.</div><button class="btn blue" data-st="driver_unloaded">Unloaded</button></div><div class="bar">${call}</div>`; return; }
     if (ph === "choose") { $("#sub").textContent = `Run ${r.n} done`;
@@ -147,12 +143,13 @@
     if (e.target.closest("[data-hrcheck]")) { await load(); return; }
     if (e.target.closest("[data-esreq]")) { busy = true; const res = await rpc("team_request_start", { p_token: teamToken }); busy = false;
       if (res && !res.error) toast(res.already_ok ? "You can start now" : "Request sent to the office"); await load(); return; }
-    if (e.target.closest("[data-homedrop]")) { const id = await homePick(); if (id === undefined) return;
+    if (e.target.closest("[data-homedrop]")) { const id = await dropPick("Your team's drop-off", "Your runs will start from here, collect the nearest trees first, and come back here to unload.", data.dropPoints, data.team.homeDrop?.id); if (!id) return;
       busy = true; const res = await rpc("team_set_drop", { p_token: teamToken, p_id: id }); busy = false;
-      if (res && res.error) toast("Couldn't change it. Try again."); else if (res) toast(res.homeDrop ? `Drop-off: ${res.homeDrop.name}` : "No drop-off chosen"); await load(); return; }
+      if (res && res.error) toast("Couldn't change it. Try again."); else if (res) toast(`Drop-off: ${res.homeDrop.name}`); await load(); return; }
     const st = e.target.closest("[data-start]");
     if (st) { if (data.team.homeDrop && !geoOK) getPos(10000);   // so the office map can see where the team is
       const p = data.team.homeDrop ? null : await whereStart(); if (p === undefined) return; busy = true; st.disabled = true; st.textContent = "Finding your first collection…";
+      if (p?.drop) await saveHome(p.drop);
       const res = await rpc("team_start", { p_token: teamToken, p_lat: p?.lat ?? null, p_lon: p?.lon ?? null, p_acc: p?.acc ?? null }); busy = false;
       if (res && res.error) toast(res.error === "none_left" ? "There are no collections waiting. Thank you!" : res.error === "paused" ? "The office has paused your link." : res.error === "switched_off" ? "The office will send your runs." : res.error === "out_of_hours" ? "It's outside your agreed times. Ask the office to start early." : "Couldn't start a run. Call the office.");
       view = "home"; await load(); window.scrollTo(0, 0); return; }
@@ -180,14 +177,15 @@
     if (e.target.closest("[data-logoff]")) { if (!await ask("Done for the day?", "The office will see your team as logged off. You can still start another run later from the Home page.", "Done for the day")) return;
       busy = true; const res = await rpc("team_logoff", { p_token: teamToken }); busy = false;
       if (res && res.error) toast(res.error === "on_run" ? "Finish your run first" : "Couldn't save. Try again."); view = "home"; await load(); window.scrollTo(0, 0); return; }
-    const sdp = e.target.closest("button[data-setdrop]");
-    if (sdp) { const id = sdp.dataset.setdrop;
-      busy = true; const res = await rpc("driver_set_drop", { p_token: token, p_id: id }); busy = false;
+    if (e.target.closest("[data-chdrop]")) { const cur = dpOf(data.run, data.dropPoints).id, id = await dropPick("Change drop-off", "We'll use this for your next runs too.", data.dropPoints, cur); if (!id || id === cur) return;
+      busy = true; const res = await rpc("driver_set_drop", { p_token: token, p_id: id }); if (res && !res.error) await saveHome(id); busy = false;
       if (res && res.error) toast("Couldn't change it. Try again."); else if (res) toast(`Unloading at ${res.dropPoint.name}`); await load(); return; }
     const fu = e.target.closest("[data-full]");
     if (fu) { if (!await ask("Van full?", "Any collections you haven't done go back on the list for other teams. The app learns how many trees your vehicle takes, so only tap this when it's really full.", "Van full")) return; fu.disabled = true; return vanFull(null); }
     const s2 = e.target.closest("[data-st]");
-    if (s2) { busy = true; s2.disabled = true; const res = await rpc(s2.dataset.st, { p_token: token }); busy = false; if (res && res.error) toast("Couldn't save. Try again."); await load(); window.scrollTo(0, 0); return; }
+    if (s2) { busy = true; s2.disabled = true; const res = await rpc(s2.dataset.st, { p_token: token });
+      if (res && !res.error && s2.dataset.st === "driver_arrived" && !data.team.homeDrop) await saveHome(dpOf(data.run, data.dropPoints).id);   // first unload: remember it
+      busy = false; if (res && res.error) toast("Couldn't save. Try again."); await load(); window.scrollTo(0, 0); return; }
   });
 
   load();

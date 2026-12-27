@@ -707,7 +707,7 @@ function editTeam(t, su) { return new Promise(res => {
      ${teamGrid("et", t, veh)}
      <div class="field"><label>Agreed times (tick each day they're coming and set the times)</label>${slotRows("et", t)}</div>
      <div class="field"><label for="et-notes">Notes</label><input id="et-notes" type="text" maxlength="300" value="${esc(t.notes || "")}"></div>
-     <div class="field"><label for="et-home">Preferred drop-off (their runs start here, work outwards and come back here to unload)</label><select id="et-home"><option value="">No preference: the team says where they're starting</option>${dropList().filter(p => p.id !== "hq").map(p => `<option value="${esc(p.id)}" ${p.id === t.homeDrop ? "selected" : ""}>${esc(p.name)}${p.active === false ? " (switched off)" : ""}</option>`).join("")}</select></div>
+     <div class="field"><label for="et-home">Preferred drop-off (their runs start here, work outwards and come back here to unload)</label><select id="et-home"><option value="">No preference: the first drop-off they use is remembered</option>${dropList().filter(p => p.id !== "hq").map(p => `<option value="${esc(p.id)}" ${p.id === t.homeDrop ? "selected" : ""}>${esc(p.name)}${p.active === false ? " (switched off)" : ""}</option>`).join("")}</select></div>
      <label style="display:${LG() ? "flex" : "none"};gap:6px;align-items:center;font-weight:600"><input type="checkbox" id="et-large" ${t.large ? "checked" : ""}> Can take large trees</label>
      <div class="row" style="justify-content:flex-end">${btns}`);
   d.firstElementChild.style.cssText = "max-height:92vh;overflow:auto;max-width:720px";
@@ -906,7 +906,7 @@ const HELP = [
   ["Troubleshooting", [
     ["A team link shows the wrong team or old screen", "Ask them to close the tab and open the link again. If it keeps happening, <b>Reset Link</b> on the Teams tab and send the new one."],
     ["Team link stuck on Loading", "Usually poor signal; the page shows <b>Try again</b>. Move to better signal."],
-    ["Team sent to a drop-off point that's shut", "They tap another point under <b>Or unload at</b> on their phone. Switch the shut point off in Settings."],
+    ["Team sent to a drop-off point that's shut", "They tap <b>Change drop-off</b> on their phone. Their next runs use the new one too. Switch the shut point off in Settings."],
     ["Sign-in email hasn't arrived", "Check junk for noreply@mail.app.supabase.io. Only a few sign-in emails go out per hour; wait and try again."],
     ["Someone else changed it first", "If the page says <b>That item has just changed</b>, a team phone or another office user got there first. Have another look at the card and try again."],
     ["Still stuck", "Call Jon Till."]]]];
